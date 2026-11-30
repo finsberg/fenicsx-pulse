@@ -9,7 +9,7 @@ from mpi4py import MPI
 import dolfinx
 import numpy as np
 import pytest
-from cli_helpers import WINDKESSEL, lv_sections, ode_section, write_cfg, write_file
+from cli_helpers import LV_GEOMETRY, WINDKESSEL, lv_sections, ode_section, write_cfg, write_file
 
 import pulse
 from pulse.cli.config import ConfigError
@@ -26,6 +26,11 @@ TARGET = [{"marker": "ENDO", "pressure": "1 kPa"}]
 @pytest.fixture(scope="module")
 def lv_folder(tmp_path_factory):
     return MPI.COMM_WORLD.bcast(tmp_path_factory.mktemp("lv_geometry"), root=0)
+
+
+@pytest.fixture(scope="module")
+def lv_quadrature_folder(tmp_path_factory):
+    return MPI.COMM_WORLD.bcast(tmp_path_factory.mktemp("lv_geometry_quadrature"), root=0)
 
 
 def _conf(tmp_path, lv_folder, sets=(), **prestress):
@@ -156,11 +161,12 @@ def test_failed_prestress_caches_nothing(tmp_path, lv_folder, monkeypatch):
     assert not folder.exists() or _entries(conf) == []
 
 
-def _inflated_conf(tmp_path, lv_folder, end_time="2 ms"):
+def _inflated_conf(tmp_path, lv_folder, end_time="2 ms", fiber_space="P_1"):
     pytest.importorskip("gotranx")
     ode = write_file(tmp_path / "circuit.ode", WINDKESSEL.read_text())
     sections = lv_sections(
         lv_folder,
+        geometry={**LV_GEOMETRY, "folder": str(lv_folder), "fiber_space": fiber_space},
         circulation=ode_section(ode, "monolithic"),
         prestress={"target": TARGET, "ramp_steps": 3, "inflate_steps": 8},
         problem={"u_space": "P_1"},
@@ -169,16 +175,28 @@ def _inflated_conf(tmp_path, lv_folder, end_time="2 ms"):
     return load_config(write_cfg(tmp_path, **sections), environ={})
 
 
-def test_reinflation_returns_to_the_imaged_volume(tmp_path, lv_folder):
-    conf = _inflated_conf(tmp_path, lv_folder)
+@pytest.mark.parametrize(
+    ("fiber_space", "folder", "rtol"),
+    [
+        # Fibres at the quadrature points are pulled back where the forms read them, so the
+        # round trip is exact but for the Newton tolerances (tests/test_prestress_problem.py)
+        ("Quadrature_4", "lv_quadrature_folder", 1e-6),
+        # P1 fibres are pulled back at the nodes, each with the gradient of one of its cells, so
+        # the round trip is not exact: measured 5e-5. Pulled back to unit length at the quadrature
+        # points, where P1 fibres are shorter, it misses by 11 %.
+        ("P_1", "lv_folder", 1e-3),
+    ],
+)
+def test_reinflation_returns_to_the_imaged_volume(tmp_path, request, fiber_space, folder, rtol):
+    conf = _inflated_conf(tmp_path, request.getfixturevalue(folder), fiber_space=fiber_space)
     imaged = cavity_volume(conf, build_geometry(conf.geometry), "ENDO")
     run(conf)
     with open(conf.output.folder / LOADS) as f:
         first = next(csv.DictReader(f))
     assert float(first["volume_ENDO"]) == pytest.approx(imaged, rel=1e-6)
     assert float(first["circ_V_LV"]) * 1e-6 == pytest.approx(imaged, rel=1e-6)
-    # re-inflating the unloaded mesh to the imaged volume takes about the prestress pressure
-    assert float(first["pressure_ENDO"]) == pytest.approx(1000.0, rel=0.2), (
+    # Re-inflating the unloaded mesh to the imaged volume takes the prestress pressure
+    assert float(first["pressure_ENDO"]) == pytest.approx(1000.0, rel=rtol), (
         f"measured {first['pressure_ENDO']} Pa, target 1000 Pa"
     )
 

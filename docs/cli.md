@@ -588,6 +588,11 @@ pressure = "2.463 kPa"
   covers the geometry, `[material]`, `[compressibility]`, `[bcs]`, the targets, `ramp_steps` and
   the function spaces: anything that changes the result. Changing `[solver]` or
   `[circulation]` reuses the cache, and so do other runs of the same physics.
+- The geometry's fibres are the imaged mesh's. The prestress solves with them pulled back to the
+  unloaded configuration, and the run gets them pulled back the same way, so loading the
+  unloaded mesh to the targets gives the imaged mesh back (how closely: see
+  `pulse.unloading.PrestressProblem`). A cache written by pulse 0.13 or earlier, which took the
+  imaged fibres as the unloaded mesh's own, is recomputed.
 - `inflate_steps` (`split` and `monolithic` only; 0 skips) re-inflates the unloaded cavity to
   the imaged volume in that many static steps with the activation at its starting value, so the
   coupling starts from the imaged state. It needs a `[[prestress.target]]` for every

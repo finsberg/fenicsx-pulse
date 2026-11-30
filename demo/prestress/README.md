@@ -27,6 +27,8 @@ $$
 
 where $\mathbf{x} \in \Omega_t$. The deformation gradient $\mathbf{F}$ is computed as the inverse of the gradient of this mapping. This allows us to solve the problem in a single nonlinear solution procedure (typically using load stepping for stability).
 
+The fibres are given on the target mesh, as those of an image are, and the material sees them pulled back to the reference configuration. To load the unloaded geometry again, pull them back the same way with `pulse.utils.map_vector_field(f0, u)` on the target mesh, before `geometry.deform(u)` moves it.
+
 * **Class:** `pulse.unloading.PrestressProblem`
 * **Demo:** [Pre-stressing a Bi-Ventricular Geometry](prestress_biv.py)
 * **Reference:** {cite}`barnafi2024reconstructing`

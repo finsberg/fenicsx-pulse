@@ -342,3 +342,6 @@ axisymmetric
 pmatrix
 setdiff
 endocardia
+neighbouring
+affinely
+getfixturevalue

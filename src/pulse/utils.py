@@ -19,24 +19,27 @@ def map_vector_field(
     normalize: bool = True,
     name: str = "mapped_f0",
 ) -> dolfinx.fem.Function:
-    """
-    Map a vector field defined on a mesh to a new mesh.
+    """Map a vector field through :math:`\\mathbf{I} + \\nabla\\mathbf{u}`, into the space of ``f``.
+
+    The gradient is taken on the mesh as it is when this is called. To pull back fibres with
+    the solution of :class:`pulse.unloading.PrestressProblem`, call it before
+    ``geometry.deform(u)`` moves the mesh.
 
     Parameters
     ----------
     f: dolfinx.fem.Function
         The vector field to map.
-    new_mesh: dolfinx.mesh.Mesh
-        The new mesh to map the vector field to.
     u: dolfinx.fem.Function | None, optional
-        The displacement field used to map the points, by default None.
+        The displacement, by default None (then ``f`` is copied).
     normalize: bool, optional
         Whether to normalize the vector field after mapping, by default True.
+    name: str, optional
+        Name of the returned Function, by default "mapped_f0".
 
     Returns
     -------
     dolfinx.fem.Function
-        The mapped vector field on the new mesh.
+        The mapped vector field, in the space of ``f``.
     """
     f_new = dolfinx.fem.Function(f.function_space, name=name)
 

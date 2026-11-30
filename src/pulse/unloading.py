@@ -270,6 +270,33 @@ class PrestressProblem:
     The weak form is derived by pulling back the equilibrium equations from the
     reference configuration to the target configuration.
 
+    The fibre fields of the model (``f0``, ``s0`` and ``n0`` of its material and active
+    model) are those of the target configuration, as the fibres of an image are. The
+    material sees them pulled back to the reference configuration, rotated as the material
+    lines are and keeping their length:
+
+    .. math::
+        \mathbf{f}_0^{\mathrm{ref}} = |\mathbf{f}_0|
+        \frac{\mathbf{f}\mathbf{f}_0}{|\mathbf{f}\mathbf{f}_0|}
+
+    To load the unloaded geometry, give the forward problem the same fibres: map them with
+    :func:`pulse.utils.map_vector_field` and the solution ``u`` on the target mesh, *before*
+    ``geometry.deform(u)`` moves it, since the mapping takes its gradient on the mesh as it
+    is. Then the forward problem at the target pressures returns the target configuration.
+
+    How closely depends on the discretisation. With ``u_space`` as the mesh's own degree (P1
+    on a linear mesh) and fibres at the quadrature points (or one per cell), the forward
+    problem on the unloaded mesh is this problem pulled back cell by cell, and the round trip
+    is exact but for the Newton tolerances. A P2 ``u`` on a linear mesh solves for a curved
+    reference configuration, which ``geometry.deform(u)`` can only move the vertices of, so
+    the forward problem starts from the reference with straight edges. That error falls as
+    about :math:`h^2`: on a UK Biobank BiV with 10 mm cells, re-inflated to its target
+    volumes, the LV pressure was 14.8 mmHg against the 17.1 it was unloaded from (0.24 mm off
+    the target geometry), and 16.4 mmHg with the cells halved (0.07 mm). A mesh of degree 2,
+    whose edge nodes ``deform`` moves too, closes the round trip again. P1 fibres are pulled
+    back at their nodes, each with the gradient of one neighbouring cell, so they do not
+    round-trip exactly either.
+
     Parameters
     ----------
     geometry : HeartGeometry
@@ -392,6 +419,18 @@ class PrestressProblem:
             self.dp = None
         self.model.compressibility.register(self.p)
 
+    def _reference_directions(self, f: ufl.core.expr.Expr) -> dict:
+        """The model's fibre fields, given in the target configuration, pulled back to the
+        reference one and keeping their length (see the class docstring)."""
+        directions = {}
+        for model in (self.model.material, self.model.active):
+            for name in ("f0", "s0", "n0"):
+                a = getattr(model, name, None)
+                if a is not None:
+                    fa = f * a
+                    directions[a] = ufl.sqrt(ufl.dot(a, a) / ufl.dot(fa, fa)) * fa
+        return directions
+
     def _material_form(self, u: dolfinx.fem.Function):
         dim = self.u.ufl_shape[0]
         f = ufl.Identity(dim) + ufl.grad(self.u)  # Inverse tensor for inverse problem
@@ -399,7 +438,7 @@ class PrestressProblem:
 
         F = ufl.variable(ufl.inv(f))  # Compute original one to diff
 
-        P = self.model.P(F)
+        P = ufl.replace(self.model.P(F), self._reference_directions(f))
 
         forms = self._empty_form()
         forms[0] += ufl.inner(j * P, ufl.grad(self.u_test) * ufl.inv(f)) * self.geometry.dx
