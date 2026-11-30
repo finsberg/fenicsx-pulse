@@ -2,10 +2,10 @@
 
 The imaged mesh is loaded by the cavity pressures it was imaged at. `PrestressProblem` solves
 the inverse elasticity problem for the displacement ``u_pre`` from the unloaded to the imaged
-configuration; the mesh is then deformed by it (moved to the unloaded configuration) and the
-fibres are mapped along. Results are cached in ``prestress.cache_folder/<hash16>/``, keyed on
-everything that changes them, installed by an atomic rename like the geometry cache, and never
-deleted by ``--overwrite``.
+configuration, with the imaged fibres pulled back; the fibres are then pulled back the same way
+and the mesh is deformed by it (moved to the unloaded configuration). Results are cached in
+``prestress.cache_folder/<hash16>/``, keyed on everything that changes them, installed by an
+atomic rename like the geometry cache, and never deleted by ``--overwrite``.
 """
 
 import dataclasses
@@ -71,6 +71,9 @@ def prestress_hash(conf: Config) -> str:
         "targets": prestress_targets(conf),
         "ramp_steps": conf.prestress.ramp_steps,
         "spaces": [conf.problem.u_space, conf.problem.p_space],
+        # The fibres are the imaged mesh's, pulled back (pulse > 0.13); before, the unloaded
+        # configuration was solved for with the imaged fibres as its own
+        "fibres": "imaged",
     }
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
@@ -243,19 +246,20 @@ def apply_prestress(conf: Config, geo: CLIGeometry, result: PrestressResult) -> 
     The mesh is deformed in place, so an injected geometry object must not be passed to
     ``build_simulation`` twice.
     """
-    geo.geometry.deform(result.u_pre)
     fibres: dict[str, Any] = {}
     for name in ("f0", "s0", "n0"):
         f = getattr(geo, name)
         if f is None:
             continue
         assert isinstance(f, dolfinx.fem.Function)  # checked in build_prestress
+        # Pulled back as PrestressProblem pulls them back: on the imaged mesh, before it moves
         fibres[name] = pulse.utils.map_vector_field(
             f=f,
             u=result.u_pre,
             normalize=True,
             name=f"{name}_unloaded",
         )
+    geo.geometry.deform(result.u_pre)
     for marker, imaged in result.imaged_volumes.items():
         unloaded = cavity_volume(conf, geo, marker)
         logger.info(f"{marker}: imaged {imaged / mL:.2f} mL, unloaded {unloaded / mL:.2f} mL")

@@ -51,6 +51,16 @@
 # Here $\sigma = J^{-1} \mathbf{P} \mathbf{F}^T$ is the Cauchy stress, and $\mathbf{P}$ is the First Piola-Kirchhoff stress
 # computed from the material model using $\mathbf{F}$.
 #
+# ### Fibres
+# The fibres are given on the target mesh: they are the fibres of the loaded heart, as those of an image are. The
+# material, written in the reference configuration, sees them pulled back, rotated as the material lines are:
+#
+# $$
+# \mathbf{f}_0^{\mathrm{ref}} = |\mathbf{f}_0| \frac{\mathbf{f} \mathbf{f}_0}{|\mathbf{f} \mathbf{f}_0|}
+# $$
+#
+# Loaded again, the reference fibres turn back into the target ones.
+#
 # In `fenicsx-pulse`, the `PrestressProblem` class automates this specific formulation.
 #
 # ---
@@ -267,21 +277,27 @@ io4dolfinx.read_function(
 #
 # To verify the result, we perform a full explicit deformation to the reference configuration.
 #
-# 1.  **Deform Mesh**: We apply the inverse displacement $\mathbf{u}_{pre}$ to the mesh nodes: $\mathbf{X} = \mathbf{x} + \mathbf{u}_{pre}$.
+# 1.  **Map Fibers**: The fiber fields are pulled back to the reference configuration, as `PrestressProblem` pulled
+#     them back, with $\mathbf{f} = \mathbf{I} + \nabla_{\mathbf{x}} \mathbf{u}_{pre}$. `map_vector_field` takes the
+#     gradient on the mesh as it is, so this comes first, while the mesh is still the target configuration.
+# 2.  **Deform Mesh**: We apply the inverse displacement $\mathbf{u}_{pre}$ to the mesh nodes: $\mathbf{X} = \mathbf{x} + \mathbf{u}_{pre}$.
 #     The mesh now represents the **Reference (Unloaded)** configuration.
-# 2.  **Map Fibers**: The fiber fields must be mapped (pulled back) to this new reference configuration to ensure correct material orientation.
 # 3.  **Forward Solve**: We assume this new geometry is stress-free (pressure=0). We then ramp the pressure back up to the target value.
 #
 # If the prestressing was successful, the deformed geometry at full load should match the original target mesh.
 
-print("\nDeforming mesh to recovered reference configuration...")
 x_target = geometry.mesh.geometry.x.copy()
-geometry.deform(u_pre)
+target_volume = {
+    m: comm.allreduce(geometry.volume(m), op=MPI.SUM) for m in ("LV_ENDO", "RV_ENDO")
+}
 
-# Map fiber fields to the new configuration
+# Pull the fiber fields back, on the target mesh
 print("Mapping fiber fields...")
 f0 = pulse.utils.map_vector_field(f=geo.f0, u=u_pre, normalize=True, name="f0_unloaded")
 s0 = pulse.utils.map_vector_field(f=geo.s0, u=u_pre, normalize=True, name="s0_unloaded")
+
+print("\nDeforming mesh to recovered reference configuration...")
+geometry.deform(u_pre)
 
 # Setup the problem on the REFERENCE geometry with MAPPED fibers
 (
@@ -371,6 +387,74 @@ print(
     f"{comm.allreduce(unloading.sum()) / num_nodes:.2f} mm on average, "
     f"{comm.allreduce(unloading.max(initial=0.0), op=MPI.MAX):.2f} mm at most.",
 )
+
+# ### Reloading under volume control
+#
+# A circulation model sets the cavity volumes rather than the pressures. So we also fill the
+# unloaded cavities back to the target volumes, each volume held by a cavity constraint whose
+# Lagrange multiplier is the cavity pressure, and compare those pressures with the targets.
+# The pressures stay at zero: the cavities are loaded by the constraints alone.
+
+(
+    model_volume,
+    bcs_volume,
+    _,
+    _,
+    _,
+) = setup_problem(geometry, f0, s0)
+unloaded_volume = {
+    m: comm.allreduce(geometry.volume(m), op=MPI.SUM) for m in ("LV_ENDO", "RV_ENDO")
+}
+cavity_volume = {
+    m: dolfinx.fem.Constant(geometry.mesh, dolfinx.default_scalar_type(unloaded_volume[m]))
+    for m in unloaded_volume
+}
+volume_problem = pulse.StaticProblem(
+    model=model_volume,
+    geometry=geometry,
+    bcs=bcs_volume,
+    cavities=[pulse.problem.Cavity(marker=m, volume=cavity_volume[m]) for m in cavity_volume],
+    parameters={"u_space": "P_2"},
+)
+
+
+def fill_to(fraction, previous, halvings=4):
+    """Solve at `fraction` of the way to the target volumes, as `solve_at` does for pressures."""
+    for m, v in cavity_volume.items():
+        v.value = unloaded_volume[m] + fraction * (target_volume[m] - unloaded_volume[m])
+    if volume_problem.solve():
+        return
+    volume_problem.reset_states()
+    if halvings == 0:
+        raise RuntimeError(f"Newton did not converge at {fraction:.2f} of the target volumes")
+    print(f"No convergence at {fraction:.2f} of the target volumes; trying two half steps")
+    middle = 0.5 * (previous + fraction)
+    fill_to(middle, previous, halvings - 1)
+    fill_to(fraction, middle, halvings - 1)
+
+
+print("Solving forward problem: Filling to the target volumes...")
+previous = 0.0
+for fraction in np.linspace(0.0, 1.0, ramp_steps):
+    fill_to(fraction, previous)
+    previous = fraction
+
+pressure = {
+    m: comm.allgather(p.x.array)[0][0]
+    for m, p in zip(cavity_volume, volume_problem.cavity_pressures)
+}
+print(
+    "Cavity pressures at the target volumes: "
+    f"LV {pressure['LV_ENDO']:.1f} Pa (target {target_pressure:.1f} Pa), "
+    f"RV {pressure['RV_ENDO']:.1f} Pa (target {0.5 * target_pressure:.1f} Pa).",
+)
+
+# The round trip is not exact here: the inverse displacement is quadratic (P2) on a linear mesh,
+# so `PrestressProblem` finds a reference configuration with curved edges, of which
+# `geometry.deform` moves only the vertices. That error falls as about $h^2$ with the mesh size.
+# With a P1 displacement, or a mesh of degree 2, whose edge nodes `deform` moves too, the
+# reloaded geometry is the target geometry but for the Newton tolerances (see
+# `pulse.unloading.PrestressProblem`).
 
 # Save final state. This displacement maps **Reference** -> **Recovered Target**.
 with dolfinx.io.VTXWriter(

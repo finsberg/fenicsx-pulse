@@ -540,14 +540,10 @@ V = dolfinx.fem.functionspace(geometry.mesh, ("Lagrange", 2, (3,)))
 u_pre = dolfinx.fem.Function(V)
 io4dolfinx.read_function(prestress_fname, u_pre, time=0.0, name="u_pre", backend="h5py")
 
-# We use the prestressed displacement to deform the mesh to the reference configuration.
-
-logger.info("Deforming mesh to Reference Configuration...")
-geometry.deform(u_pre)
-
-# We now map the fiber fields to the reference configuration. The solve uses
-# the quadrature fibres; the DG 1 fibres are mapped too, for post-processing
-# fibre stress or strain.
+# We first map the fiber fields to the reference configuration, pulling them back as
+# `PrestressProblem` did. `map_vector_field` takes the gradient of `u_pre` on the mesh as it
+# is, so this is done on the loaded mesh, before it moves. The solve uses the quadrature
+# fibres; the DG 1 fibres are mapped too, for post-processing fibre stress or strain.
 
 logger.info("Mapping fibers to Reference Configuration...")
 f0_quad = pulse.utils.map_vector_field(
@@ -562,6 +558,11 @@ f0_map = pulse.utils.map_vector_field(
     normalize=True,
     name="f0",
 )
+
+# We then use the prestressed displacement to deform the mesh to the reference configuration.
+
+logger.info("Deforming mesh to Reference Configuration...")
+geometry.deform(u_pre)
 
 # Calculate unloaded volumes
 

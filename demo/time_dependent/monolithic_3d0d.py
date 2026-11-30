@@ -313,9 +313,11 @@ V_disp = dolfinx.fem.functionspace(geometry.mesh, ("Lagrange", 2, (3,)))
 u_pre = dolfinx.fem.Function(V_disp)
 io4dolfinx.read_function(prestress_fname, u_pre, time=0.0, name="u_pre", backend="h5py")
 
-geometry.deform(u_pre)
+# The fibres are pulled back as PrestressProblem pulled them back: on the loaded mesh, before
+# it moves to the unloaded configuration
 f0 = pulse.utils.map_vector_field(f=geo.f0, u=u_pre, normalize=True, name="f0_unloaded")
 s0 = pulse.utils.map_vector_field(f=geo.s0, u=u_pre, normalize=True, name="s0_unloaded")
+geometry.deform(u_pre)
 
 unloaded_volume = comm.allreduce(geometry.volume("ENDO"), op=MPI.SUM)
 logger.info(f"Unloaded volume: {unloaded_volume / mL:.2f} mL")
