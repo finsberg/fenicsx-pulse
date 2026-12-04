@@ -60,19 +60,20 @@ geo = cardiac_geometries.mesh.ukb(
 # Rotate the geometry so the Base normal points in the X-direction (1, 0, 0)
 rotated_geo = geo.rotate(target_normal=[1.0, 0.0, 0.0], base_marker="BASE")
 rot_geodir = outdir / "geometry_rotated"
-rotated_geo.save_folder(folder=rot_geodir)
+rot_geodir.mkdir(parents=True, exist_ok=True)
+rotated_geo.save(rot_geodir / "geometry.h5")
 
 # ## 2. Load Geometry and Visualization
 #
 # We load the original and rotated geometries to compare them.
 
-geo_orig = cardiac_geometries.geometry.Geometry.from_folder(
+geo_orig = cardiac_geometries.geometry.Geometry.from_file(
     comm=MPI.COMM_WORLD,
-    folder=geodir,
+    path=geodir / "geometry.h5",
 )
-geo_rot = cardiac_geometries.geometry.Geometry.from_folder(
+geo_rot = cardiac_geometries.geometry.Geometry.from_file(
     comm=MPI.COMM_WORLD,
-    folder=rot_geodir,
+    path=rot_geodir / "geometry.h5",
 )
 
 # Visualize using PyVista (Optional)

@@ -43,7 +43,7 @@ OUTDIR = Path("ukb_circulation_figure")
 
 def generate_mesh(outdir: Path) -> Path:
     geodir = outdir / "geometry"
-    if not (geodir / "geometry.bp").exists():
+    if not (geodir / "geometry.h5").exists():
         cardiac_geometries.mesh.ukb(
             outdir=geodir,
             comm=MPI.COMM_WORLD,
@@ -154,7 +154,7 @@ def _color_mask(img, hexcolor, tol=10):
 
 def render_mesh(geodir: Path, outdir: Path) -> dict:
     """Render the BiV mesh and locate the LV/RV cavity openings in image space."""
-    geo = cardiac_geometries.geometry.Geometry.from_folder(comm=MPI.COMM_WORLD, folder=geodir)
+    geo = cardiac_geometries.geometry.Geometry.from_file(comm=MPI.COMM_WORLD, path=geodir / "geometry.h5")
     fdim = geo.mesh.topology.dim - 1
 
     lv = _facet_grid(geo, fdim, "LV_ENDO")

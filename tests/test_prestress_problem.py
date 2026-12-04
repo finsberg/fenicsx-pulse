@@ -33,7 +33,7 @@ def ventricle_folder(tmp_path_factory):
     """`test_dynamic_problem.py`'s LV ellipsoid, in metres. Its base is at x = 2.6 cm."""
     comm = MPI.COMM_WORLD
     geodir = comm.bcast(tmp_path_factory.mktemp("lv_prestress"), root=0)
-    if not (geodir / "mesh.xdmf").exists():
+    if not (geodir / "geometry.h5").exists():
         comm.barrier()
         cardiac_geometries.mesh.lv_ellipsoid(
             outdir=geodir,
@@ -52,7 +52,10 @@ def ventricle_folder(tmp_path_factory):
 
 
 def _geometry(folder):
-    geo = cardiac_geometries.geometry.Geometry.from_folder(comm=MPI.COMM_WORLD, folder=folder)
+    geo = cardiac_geometries.geometry.Geometry.from_file(
+        comm=MPI.COMM_WORLD,
+        path=folder / "geometry.h5",
+    )
     return pulse.HeartGeometry.from_cardiac_geometries(geo)
 
 

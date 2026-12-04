@@ -165,7 +165,7 @@ outdir.mkdir(exist_ok=True)
 # represents a loaded, end-diastolic configuration, so we prestress it to
 # recover an unloaded reference before any time stepping.
 
-if not geodir.exists():
+if not (geodir / "geometry.h5").exists():
     comm.barrier()
     cardiac_geometries.mesh.lv_ellipsoid(
         outdir=geodir,
@@ -185,7 +185,7 @@ if not geodir.exists():
         fiber_angle_endo=60,
     )
 
-geo = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=geodir)
+geo = cardiac_geometries.geometry.Geometry.from_file(comm=comm, path=geodir / "geometry.h5")
 geometry = pulse.HeartGeometry.from_cardiac_geometries(geo, metadata={"quadrature_degree": 6})
 
 target_volume = comm.allreduce(geometry.volume("ENDO"), op=MPI.SUM)

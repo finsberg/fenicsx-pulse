@@ -23,7 +23,7 @@ geodir = outdir / "geometry"
 
 # Create geometry if it does not exist
 
-if not geodir.exists():
+if not (geodir / "geometry.h5").exists():
     cardiac_geometries.mesh.lv_ellipsoid(
         outdir=geodir,
         create_fibers=True,
@@ -32,9 +32,9 @@ if not geodir.exists():
     )
 
 # Load geometry
-geo = cardiac_geometries.geometry.Geometry.from_folder(
+geo = cardiac_geometries.geometry.Geometry.from_file(
     comm=MPI.COMM_WORLD,
-    folder=geodir,
+    path=geodir / "geometry.h5",
 )
 
 geometry = pulse.Geometry.from_cardiac_geometries(geo, metadata={"quadrature_degree": 4})

@@ -45,7 +45,7 @@ logging.getLogger("scifem").setLevel(logging.WARNING)
 comm = MPI.COMM_WORLD
 geodir = Path("lv_ellipsoid-problem2")
 
-if not geodir.exists():
+if not (geodir / "geometry.h5").exists():
     comm.barrier()
     cardiac_geometries.mesh.lv_ellipsoid(
         outdir=geodir,
@@ -61,9 +61,9 @@ if not geodir.exists():
         create_fibers=False,  # Isotropic problem, fibers not strictly needed
     )
 
-geo = cardiac_geometries.geometry.Geometry.from_folder(
+geo = cardiac_geometries.geometry.Geometry.from_file(
     comm=comm,
-    folder=geodir,
+    path=geodir / "geometry.h5",
 )
 
 # We convert to `pulse.Geometry`. We assume the mesh units are mm (consistent with parameters).

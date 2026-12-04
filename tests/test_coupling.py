@@ -46,7 +46,7 @@ def lv(tmp_path_factory):
             fiber_angle_endo=60,
         )
     comm.barrier()
-    geo = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=geodir)
+    geo = cardiac_geometries.geometry.Geometry.from_file(comm=comm, path=geodir / "geometry.h5")
     geometry = pulse.HeartGeometry.from_cardiac_geometries(geo, metadata={"quadrature_degree": 4})
     return geo, geometry
 

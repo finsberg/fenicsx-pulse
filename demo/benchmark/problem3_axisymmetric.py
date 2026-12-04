@@ -68,7 +68,7 @@ quadrature_degree = 6
 
 def create_geometry(ndiv: int) -> tuple[pulse.AxisymmetricHeartGeometry, typing.Any]:
     geodir = Path(f"lv_ellipsoid_2D-problem3-ndiv{ndiv}")
-    if not geodir.exists():
+    if not (geodir / "geometry.h5").exists():
         comm.barrier()
         cardiac_geometries.mesh.lv_ellipsoid_2D(
             outdir=geodir,
@@ -88,7 +88,7 @@ def create_geometry(ndiv: int) -> tuple[pulse.AxisymmetricHeartGeometry, typing.
             order=2,
             comm=comm,
         )
-    geo = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=geodir)
+    geo = cardiac_geometries.geometry.Geometry.from_file(comm=comm, path=geodir / "geometry.h5")
     geometry = pulse.AxisymmetricHeartGeometry.from_cardiac_geometries(
         geo,
         metadata={"quadrature_degree": quadrature_degree},

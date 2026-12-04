@@ -52,7 +52,7 @@ import pulse
 outdir = Path("biv_ellipsoid")
 outdir.mkdir(parents=True, exist_ok=True)
 geodir = outdir / "geometry"
-if not geodir.exists():
+if not (geodir / "geometry.h5").exists():
     # Generate mesh
     geo = cardiac_geometries.mesh.biv_ellipsoid(outdir=geodir)
 
@@ -69,17 +69,17 @@ if not geodir.exists():
         create_fibers=True,
     )
 
-    # Save microstructure to XDMF/H5
+    # Add the fibres to the geometry file the generator wrote
     cardiac_geometries.fibers.utils.save_microstructure(
         mesh=geo.mesh,
         functions=[system.f0, system.s0, system.n0],
-        path=geodir / "geometry.bp",
+        path=geodir / "geometry.h5",
     )
 
 # Load the geometry with fibers
-geo = cardiac_geometries.geometry.Geometry.from_folder(
+geo = cardiac_geometries.geometry.Geometry.from_file(
     comm=MPI.COMM_WORLD,
-    folder=geodir,
+    path=geodir / "geometry.h5",
 )
 
 # Scale the geometry from mm to meters (approximate scale factor)

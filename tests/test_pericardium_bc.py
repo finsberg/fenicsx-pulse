@@ -52,7 +52,10 @@ def lv_folder(tmp_path_factory):
 
 
 def _load(folder, scale=1.0):
-    geo = cardiac_geometries.geometry.Geometry.from_folder(comm=MPI.COMM_WORLD, folder=folder)
+    geo = cardiac_geometries.geometry.Geometry.from_file(
+        comm=MPI.COMM_WORLD,
+        path=folder / "geometry.h5",
+    )
     geo.mesh.geometry.x[:] *= scale
     return geo, pulse.HeartGeometry.from_cardiac_geometries(geo)
 

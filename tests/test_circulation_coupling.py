@@ -45,7 +45,7 @@ DROP = ("timing", "LV")
 def geo(tmp_path_factory):
     geodir = tmp_path_factory.mktemp("lv_circulation")
     comm = MPI.COMM_WORLD
-    if not (geodir / "mesh.xdmf").exists():
+    if not (geodir / "geometry.h5").exists():
         comm.barrier()
         cardiac_geometries.mesh.lv_ellipsoid(
             outdir=geodir,
@@ -64,7 +64,7 @@ def geo(tmp_path_factory):
             fiber_angle_epi=-60,
             fiber_angle_endo=60,
         )
-    return cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=geodir)
+    return cardiac_geometries.geometry.Geometry.from_file(comm=comm, path=geodir / "geometry.h5")
 
 
 @pytest.fixture(scope="module")

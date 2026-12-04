@@ -33,7 +33,6 @@
 
 import logging
 import os
-import shutil
 from pathlib import Path
 
 from mpi4py import MPI
@@ -106,7 +105,7 @@ if MAX_STEPS > 0:
 # additional data, which is useful if we want to compute fiber stress or strain
 # at intermediate points later on.
 
-if not (geodir / "geometry.bp").exists():
+if not (geodir / "geometry.h5").exists():
     logger.info("Generating and processing geometry...")
     mode = -1
     std = 0
@@ -169,11 +168,9 @@ if not (geodir / "geometry.bp").exists():
     chamber = {"LV_ENDO": "LV", "RV_ENDO": "RV"}
     markers = {chamber.get(name, name): value for name, value in geo.markers.items()}
 
-    if (geodir / "geometry.bp").exists():
-        shutil.rmtree(geodir / "geometry.bp")
-
+    # Saving replaces the geometry.h5 that the generator wrote
     cardiac_geometries.geometry.save_geometry(
-        path=geodir / "geometry.bp",
+        path=geodir / "geometry.h5",
         mesh=geo.mesh,
         ffun=geo.ffun,
         markers=markers,
@@ -182,13 +179,14 @@ if not (geodir / "geometry.bp").exists():
         s0=system.s0,
         n0=system.n0,
         additional_data=additional_data,
+        unit=geo.unit,
     )
 
 comm.barrier()
 
 # We load the generated geometry
 
-geo = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=geodir)
+geo = cardiac_geometries.geometry.Geometry.from_file(comm=comm, path=geodir / "geometry.h5")
 
 # and scale it from millimetres to metres. `CavityControl` works in SI units
 # throughout (cubic metres, pascals), so a controlled cavity needs

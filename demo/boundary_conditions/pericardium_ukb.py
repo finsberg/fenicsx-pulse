@@ -38,7 +38,7 @@ outdir.mkdir(parents=True, exist_ok=True)
 geodir = outdir / "geometry"
 comm = MPI.COMM_WORLD
 
-if comm.rank == 0 and not (geodir / "mesh.xdmf").exists():
+if comm.rank == 0 and not (geodir / "geometry.h5").exists():
     atlas = cardiac_geometries.mesh.ukb(
         outdir=outdir / "atlas",
         comm=MPI.COMM_SELF,
@@ -63,10 +63,11 @@ if comm.rank == 0 and not (geodir / "mesh.xdmf").exists():
         atlas.mesh.geometry.x[:, :2] *= -1
         for field in (atlas.f0, atlas.s0, atlas.n0):
             field.x.array.reshape(-1, 3)[:, :2] *= -1
-    atlas.save_folder(folder=geodir)
+    geodir.mkdir(parents=True, exist_ok=True)
+    atlas.save(geodir / "geometry.h5")
 comm.barrier()
 
-geo = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=geodir)
+geo = cardiac_geometries.geometry.Geometry.from_file(comm=comm, path=geodir / "geometry.h5")
 geometry = pulse.HeartGeometry.from_cardiac_geometries(geo)
 markers = {name: geometry.markers[name][0] for name in ("LV_ENDO", "RV_ENDO", "EPI", "BASE")}
 
