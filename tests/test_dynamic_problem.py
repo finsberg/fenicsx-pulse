@@ -70,7 +70,7 @@ def ventricle(tmp_path_factory):
     """
     geodir = tmp_path_factory.mktemp("lv_dynamic")
     comm = MPI.COMM_WORLD
-    if not (geodir / "mesh.xdmf").exists():
+    if not (geodir / "geometry.h5").exists():
         comm.barrier()
         cardiac_geometries.mesh.lv_ellipsoid(
             outdir=geodir,
@@ -85,7 +85,7 @@ def ventricle(tmp_path_factory):
             mu_base_epi=-math.acos(5 / 20),
             comm=comm,
         )
-    geo = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=geodir)
+    geo = cardiac_geometries.geometry.Geometry.from_file(comm=comm, path=geodir / "geometry.h5")
     return pulse.HeartGeometry.from_cardiac_geometries(geo)
 
 

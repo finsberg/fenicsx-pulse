@@ -14,7 +14,7 @@ from pulse import BaseBC, StaticProblem
 def get_geo_biv(geodir):
     comm = MPI.COMM_WORLD
 
-    if not (geodir / "mesh.xdmf").exists():
+    if not (geodir / "geometry.h5").exists():
         comm.barrier()
         cardiac_geometries.mesh.cardiac_geometries.mesh.biv_ellipsoid(
             outdir=geodir,
@@ -24,16 +24,16 @@ def get_geo_biv(geodir):
             fiber_angle_epi=-60,
             fiber_angle_endo=60,
         )
-    return cardiac_geometries.geometry.Geometry.from_folder(
+    return cardiac_geometries.geometry.Geometry.from_file(
         comm=comm,
-        folder=geodir,
+        path=geodir / "geometry.h5",
     )
 
 
 def get_geo_flat_base_mm(geodir):
     comm = MPI.COMM_WORLD
 
-    if not (geodir / "mesh.xdmf").exists():
+    if not (geodir / "geometry.h5").exists():
         comm.barrier()
         cardiac_geometries.mesh.lv_ellipsoid(
             outdir=geodir,
@@ -44,16 +44,16 @@ def get_geo_flat_base_mm(geodir):
             fiber_angle_epi=-60,
             fiber_angle_endo=60,
         )
-    return cardiac_geometries.geometry.Geometry.from_folder(
+    return cardiac_geometries.geometry.Geometry.from_file(
         comm=comm,
-        folder=geodir,
+        path=geodir / "geometry.h5",
     )
 
 
 def get_geo_no_flat_base_m(geodir):
     comm = MPI.COMM_WORLD
 
-    if not (geodir / "mesh.xdmf").exists():
+    if not (geodir / "geometry.h5").exists():
         comm.barrier()
         cardiac_geometries.mesh.lv_ellipsoid(
             outdir=geodir,
@@ -72,9 +72,9 @@ def get_geo_no_flat_base_m(geodir):
             fiber_angle_epi=-60,
             fiber_angle_endo=60,
         )
-    return cardiac_geometries.geometry.Geometry.from_folder(
+    return cardiac_geometries.geometry.Geometry.from_file(
         comm=comm,
-        folder=geodir,
+        path=geodir / "geometry.h5",
     )
 
 

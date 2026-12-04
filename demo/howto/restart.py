@@ -51,12 +51,12 @@ logging.getLogger("scifem").setLevel(logging.WARNING)
 # ## Geometry
 #
 # We use the LV ellipsoid from cardiac-geometries that pulse's tests use, in metres. `lv_ellipsoid` writes the mesh,
-# markers and fibres to `geometry.bp` in the output folder, so a rerun of this
+# markers and fibres to `geometry.h5` in the output folder, so a rerun of this
 # demo reuses that file instead of meshing again.
 
 outdir = Path("results_restart")
 geodir = outdir / "geometry"
-if not (geodir / "geometry.bp").exists():
+if not (geodir / "geometry.h5").exists():
     cardiac_geometries.mesh.lv_ellipsoid(
         outdir=geodir,
         r_short_endo=0.025,
@@ -74,7 +74,7 @@ if not (geodir / "geometry.bp").exists():
         fiber_space="P_1",
         comm=comm,
     )
-geo = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=geodir)
+geo = cardiac_geometries.geometry.Geometry.from_file(comm=comm, path=geodir / "geometry.h5")
 geometry = pulse.HeartGeometry.from_cardiac_geometries(geo, metadata={"quadrature_degree": 4})
 
 # ## The cycle
@@ -122,7 +122,7 @@ def twitch(t: float) -> float:
 # monitor from scratch. That is the point of it: a new process starts with
 # nothing else, so the restart below gets no objects from the run that wrote
 # the checkpoint. Only the geometry is shared, and the new process would
-# read it from `geometry.bp` just as we did above.
+# read it from `geometry.h5` just as we did above.
 
 
 def build():

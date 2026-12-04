@@ -52,7 +52,7 @@ outdir = Path("lv_ellipsoid")
 outdir.mkdir(parents=True, exist_ok=True)
 geodir = outdir / "geometry"
 
-if not geodir.exists():
+if not (geodir / "geometry.h5").exists():
     cardiac_geometries.mesh.lv_ellipsoid(
         outdir=geodir,
         create_fibers=True,
@@ -62,9 +62,9 @@ if not geodir.exists():
 # We load the geometry into a `pulse.Geometry` object.
 # This object wraps the mesh, markers, and integration measures.
 
-geo = cardiac_geometries.geometry.Geometry.from_folder(
+geo = cardiac_geometries.geometry.Geometry.from_file(
     comm=MPI.COMM_WORLD,
-    folder=geodir,
+    path=geodir / "geometry.h5",
 )
 
 # We convert the geometry to a `pulse.Geometry` object and specify the quadrature degree

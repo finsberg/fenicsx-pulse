@@ -60,9 +60,10 @@ distributed by every rank — cardiac-geometriesx's generators are not reliably 
 
 `geometry.type = "folder"` points `folder` at a mesh you (or another `cardiac-geometriesx`
 -compatible tool) already generated externally; `pulse` only *loads* it, via
-`cardiac_geometries.geometry.Geometry.from_folder`. `geometry.type = "box"` is the other
-dependency-free case: a built-in `dolfinx.mesh.create_box`, facets tagged `X0, X1, Y0, Y1, Z0, Z1`,
-nothing written to disk.
+`cardiac_geometries.geometry.Geometry.from_file`, from the folder's `geometry.h5` (or its
+`geometry.bp`, which `cardiac-geometriesx` wrote by default before 0.24).
+`geometry.type = "box"` is the other dependency-free case: a built-in `dolfinx.mesh.create_box`,
+facets tagged `X0, X1, Y0, Y1, Z0, Z1`, nothing written to disk.
 
 ## Commands
 

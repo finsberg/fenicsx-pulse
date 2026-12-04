@@ -30,13 +30,13 @@ cli = [
     "pydantic>=2",
     "pydantic-pint",
     "toml",
-    "cardiac-geometriesx",
+    "cardiac-geometriesx>=0.24.0",
     "io4dolfinx[h5py]",
 ]
 test = [
     "pytest",
     "pytest-cov",
-    "cardiac-geometriesx",
+    "cardiac-geometriesx>=0.24.0",
     "gotranx",
     "fenicsx-pulse[cli]",
 ]
@@ -51,7 +51,7 @@ dev = [
     "fenicsx-pulse[docs]",
 ]
 demo = [
-    "cardiac-geometriesx>=0.18.0",
+    "cardiac-geometriesx>=0.24.0",
     "fenicsx-ldrb",
     "circulation",
     "gotranx",

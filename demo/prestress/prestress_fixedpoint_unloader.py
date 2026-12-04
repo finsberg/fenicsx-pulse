@@ -60,7 +60,7 @@ logging.getLogger("scifem").setLevel(logging.WARNING)
 outdir = Path("lv_fixedpoint_unloader")
 outdir.mkdir(parents=True, exist_ok=True)
 geodir = outdir / "geometry"
-if not geodir.exists():
+if not (geodir / "geometry.h5").exists():
     comm.barrier()
     cardiac_geometries.mesh.lv_ellipsoid(
         outdir=geodir,
@@ -81,9 +81,9 @@ if not geodir.exists():
     )
 
 # Load the geometry and convert it to `pulse.HeartGeometry`.
-geo = cardiac_geometries.geometry.Geometry.from_folder(
+geo = cardiac_geometries.geometry.Geometry.from_file(
     comm=comm,
-    folder=geodir,
+    path=geodir / "geometry.h5",
 )
 
 geometry = pulse.HeartGeometry.from_cardiac_geometries(

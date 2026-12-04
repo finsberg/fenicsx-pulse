@@ -32,7 +32,7 @@ outdir = Path("time-dependent-bestel-biv")
 outdir.mkdir(parents=True, exist_ok=True)
 
 geodir = outdir / "geometry"
-if not geodir.exists():
+if not (geodir / "geometry.h5").exists():
     comm.barrier()
     cardiac_geometries.mesh.biv_ellipsoid(
         outdir=geodir,
@@ -44,9 +44,9 @@ if not geodir.exists():
         fiber_angle_endo=60,
     )
 
-geo = cardiac_geometries.geometry.Geometry.from_folder(
+geo = cardiac_geometries.geometry.Geometry.from_file(
     comm=comm,
-    folder=geodir,
+    path=geodir / "geometry.h5",
 )
 
 # In this case we scale the geometry to be in meters

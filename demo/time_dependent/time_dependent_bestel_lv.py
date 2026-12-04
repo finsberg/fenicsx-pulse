@@ -214,7 +214,7 @@ outdir.mkdir(parents=True, exist_ok=True)
 # Next we create the geometry, which is an ellipsoid with a fiber field varying from -60 to 60 degrees in the endocardium and epicardium and interpolated into a Quadrature_6 function space
 
 geodir = outdir / "geometry"
-if not geodir.exists():
+if not (geodir / "geometry.h5").exists():
     comm.barrier()
     cardiac_geometries.mesh.lv_ellipsoid(
         outdir=geodir,
@@ -236,9 +236,9 @@ if not geodir.exists():
 
 # We load the geometry and convert it to the format used by `fenicsx-pulse`.
 
-geo = cardiac_geometries.geometry.Geometry.from_folder(
+geo = cardiac_geometries.geometry.Geometry.from_file(
     comm=comm,
-    folder=geodir,
+    path=geodir / "geometry.h5",
 )
 geometry = pulse.HeartGeometry.from_cardiac_geometries(geo, metadata={"quadrature_degree": 6})
 

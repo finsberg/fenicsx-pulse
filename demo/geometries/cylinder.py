@@ -122,9 +122,9 @@ if not geodir.exists():
 
 # %%
 # Load the geometry and convert to `pulse.HeartGeometry`
-geo = cardiac_geometries.geometry.Geometry.from_folder(
+geo = cardiac_geometries.geometry.Geometry.from_file(
     comm=comm,
-    folder=geodir,
+    path=geodir / "geometry.h5",
 )
 
 # %%

@@ -106,8 +106,8 @@ def test_ldrb_fibers_on_a_biv_ellipsoid_survive_save_and_load(tmp_path):
     )
     angled = ldrb_fibers(g, LDRBAngles(), fiber_space="Quadrature_4", clipped=False)
     assert angled.f0 is not None and angled.f0 is not g.f0
-    angled.save_folder(folder=tmp_path / "saved")
-    back = cg.geometry.Geometry.from_folder(comm=MPI.COMM_SELF, folder=tmp_path / "saved")
+    angled.save(tmp_path / "saved.h5")
+    back = cg.geometry.Geometry.from_file(comm=MPI.COMM_SELF, path=tmp_path / "saved.h5")
     np.testing.assert_allclose(np.sort(back.f0.x.array), np.sort(angled.f0.x.array))
 
 
@@ -124,10 +124,10 @@ def test_ensure_generated_runs_ldrb_after_rotation_without_generator_fibers(tmp_
             calls.append("rotate")
             return self
 
-        def save_folder(self, folder):
+        def save(self, path):
             calls.append("save")
-            folder.mkdir(parents=True)
-            (folder / "dummy.txt").write_text("x")
+            assert path.name == "geometry.h5"
+            (path.parent / "dummy.txt").write_text("x")
 
     def fake_ukb(**kwargs):
         calls.append("generate")
@@ -173,8 +173,10 @@ def test_ukb_endocardia_are_called_lv_and_rv(tmp_path):
     )
     new_names = {"LV": "LV_ENDO", "RV": "RV_ENDO"}
     markers = {new_names.get(name, name): tag for name, tag in g.markers.items()}
-    dataclasses.replace(g, markers=markers).save_folder(folder=tmp_path / "new")
-    g.save_folder(folder=tmp_path / "old")
+    for folder in ("new", "old"):
+        (tmp_path / folder).mkdir()
+    dataclasses.replace(g, markers=markers).save(tmp_path / "new" / "geometry.h5")
+    g.save(tmp_path / "old" / "geometry.h5")
 
     no_fibers = {"type": "none"}
     for folder in ("new", "old"):
@@ -187,3 +189,13 @@ def test_ukb_endocardia_are_called_lv_and_rv(tmp_path):
     # A mesh of your own keeps the names it has
     conf = FolderGeometry(folder=tmp_path / "new", fibers=no_fibers)
     assert "LV_ENDO" in _from_folder(tmp_path / "new", conf, MPI.COMM_SELF).markers
+
+
+def test_a_folder_without_a_geometry_file_is_refused(tmp_path):
+    """A geometry folder is read through its geometry.h5 (or geometry.bp): one with neither,
+    such as one written by cardiac-geometriesx's save_folder before io4dolfinx files, is
+    refused with the reason."""
+    (tmp_path / "mesh.xdmf").write_text("")
+    conf = FolderGeometry(folder=tmp_path, fibers={"type": "none"})
+    with pytest.raises(ConfigError, match="holds no geometry.h5 or geometry.bp"):
+        _from_folder(tmp_path, conf, MPI.COMM_SELF)

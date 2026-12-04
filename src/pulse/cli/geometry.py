@@ -192,8 +192,9 @@ def ensure_generated(conf: GeometryConfig, comm: MPI.Intracomm) -> Path:
 
     def generate() -> None:
         # Generated in serial on rank 0 (every rank later reads the cached files, redistributed):
-        # cardiac-geometriesx's parallel writers race (e.g. save_geometry deletes geometry.bp on
-        # one rank while another still writes it) and its mesh rotation is serial-only.
+        # cardiac-geometriesx's parallel writers have raced (save_geometry once deleted
+        # geometry.bp on one rank while another still wrote it) and its mesh rotation is
+        # serial-only.
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
             if rotate is None and angles is None:
@@ -209,7 +210,8 @@ def ensure_generated(conf: GeometryConfig, comm: MPI.Intracomm) -> Path:
                         fiber_space=getattr(conf, "fiber_space", "P_1"),
                         clipped=bool(getattr(conf, "clipped", False)),
                     )
-                g.save_folder(folder=tmp)
+                tmp.mkdir(parents=True, exist_ok=True)
+                g.save(tmp / "geometry.h5")
         except ImportError as e:
             # e.g. BiV/UKB fibres need fenicsx-ldrb, UKB meshes need ukb-atlas.
             raise ConfigError(
@@ -287,7 +289,11 @@ def _from_folder(folder: Path, conf: GeometryConfig, comm: MPI.Intracomm) -> CLI
 
     if not Path(folder).is_dir():
         raise ConfigError(f"Geometry folder {folder} does not exist")
-    g = cg.geometry.Geometry.from_folder(comm=comm, folder=folder)
+    # geometry.h5, or geometry.bp (cardiac-geometriesx < 0.24 wrote that by default)
+    path = cg.geometry.find_geometry_file(folder)
+    if path is None:
+        raise ConfigError(f"Geometry folder {folder} holds no geometry.h5 or geometry.bp")
+    g = cg.geometry.Geometry.from_file(comm=comm, path=path)
     if conf.type == "ukb":
         g.markers = {UKB_MARKER_NAMES.get(name, name): tag for name, tag in g.markers.items()}
     if conf.scale != 1.0:

@@ -74,15 +74,13 @@ system = ldrb.dolfinx_ldrb(
     fiber_space="Quadrature_6",
 )
 
-# We save the generated microstructure to the geometry folder so it can be automatically
-# loaded by the `cardiac_geometries.geometry.Geometry` class later. We need to also save
-# the existing geometry information (mesh, markers, etc), in order for the dofmap to be
-# consistent. We first delete any existing `geometry.bp` file to avoid conflicts.
+# We save the generated microstructure into the geometry file, so that it is loaded with
+# the rest of the geometry later. We need to also save the existing geometry information
+# (mesh, markers, unit, etc), in order for the dofmap to be consistent. Saving replaces the
+# `geometry.h5` that the generator wrote.
 
-import shutil
-shutil.rmtree(geodir / "geometry.bp")
 cardiac_geometries.geometry.save_geometry(
-    path=geodir / "geometry.bp",
+    path=geodir / "geometry.h5",
     mesh=geo.mesh,
     markers=geo.markers,
     info=geo.info,
@@ -92,15 +90,16 @@ cardiac_geometries.geometry.save_geometry(
     f0=system.f0,
     s0=system.s0,
     n0=system.n0,
+    unit=geo.unit,
 )
 
 # ## 3. Load Geometry and Visualization
 #
 # We reload the geometry (now including the fibers we just saved).
 
-geo = cardiac_geometries.geometry.Geometry.from_folder(
+geo = cardiac_geometries.geometry.Geometry.from_file(
     comm=MPI.COMM_WORLD,
-    folder=geodir,
+    path=geodir / "geometry.h5",
 )
 
 

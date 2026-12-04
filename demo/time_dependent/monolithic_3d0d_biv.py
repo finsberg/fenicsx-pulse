@@ -41,7 +41,6 @@
 
 import logging
 import os
-import shutil
 from pathlib import Path
 
 from mpi4py import MPI
@@ -109,7 +108,7 @@ outdir.mkdir(exist_ok=True)
 # along x. The fibres come from LDRB, with separate angles for the two
 # ventricles.
 
-if not (geodir / "geometry.bp").exists():
+if not (geodir / "geometry.h5").exists():
     logger.info("Generating the UKB mesh...")
     geo = cardiac_geometries.mesh.ukb(
         outdir=geodir,
@@ -142,10 +141,9 @@ if not (geodir / "geometry.bp").exists():
     # the coupling below pairs with the cavities.
     chamber = {"LV_ENDO": "LV", "RV_ENDO": "RV"}
     markers = {chamber.get(name, name): value for name, value in geo.markers.items()}
-    if (geodir / "geometry.bp").exists():
-        shutil.rmtree(geodir / "geometry.bp")
+    # Saving replaces the geometry.h5 that the generator wrote
     cardiac_geometries.geometry.save_geometry(
-        path=geodir / "geometry.bp",
+        path=geodir / "geometry.h5",
         mesh=geo.mesh,
         ffun=geo.ffun,
         markers=markers,
@@ -153,19 +151,18 @@ if not (geodir / "geometry.bp").exists():
         f0=system.f0,
         s0=system.s0,
         n0=system.n0,
+        unit=geo.unit,
     )
 comm.barrier()
 
-geo = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=geodir)
+geo = cardiac_geometries.geometry.Geometry.from_file(comm=comm, path=geodir / "geometry.h5")
 
-# We rotate here, after loading, rather than relying on the rotation in the
-# generation step above. That step does rotate the mesh, but the folder also
-# holds the `.msh` it was built from, and that unrotated mesh is what
-# `from_folder` gives back. Rotating at this point makes the orientation a
-# property of what we actually solve on. It matters because the sliding-base
-# condition below constrains a single displacement component: on an unrotated
-# mesh it would hold the base in a plane that cuts through the ventricle at an
-# angle instead of in the base plane itself.
+# We rotate here, after loading, as well as in the generation step above.
+# Rotating at this point makes the orientation a property of what we actually
+# solve on, whatever file the mesh was read from. It matters because the
+# sliding-base condition below constrains a single displacement component: on
+# an unrotated mesh it would hold the base in a plane that cuts through the
+# ventricle at an angle instead of in the base plane itself.
 geo = geo.rotate(target_normal=[1.0, 0.0, 0.0], base_marker="BASE")
 geo.mesh.geometry.x[:] *= 1e-3  # mm -> m
 geometry = pulse.HeartGeometry.from_cardiac_geometries(geo, metadata={"quadrature_degree": 6})

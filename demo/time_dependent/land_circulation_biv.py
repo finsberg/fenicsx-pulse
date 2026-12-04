@@ -91,7 +91,7 @@ if MAX_STEPS > 0:
 # in a quadrature space of degree 6, the same degree we integrate with below,
 # so the mechanics sees them exactly where it needs them.
 
-if not (geodir / "mesh.xdmf").exists():
+if not (geodir / "geometry.h5").exists():
     logger.info("Generating the BiV ellipsoid...")
     cardiac_geometries.mesh.biv_ellipsoid(
         outdir=geodir,
@@ -103,7 +103,7 @@ if not (geodir / "mesh.xdmf").exists():
         comm=comm,
     )
 comm.barrier()
-geo = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=geodir)
+geo = cardiac_geometries.geometry.Geometry.from_file(comm=comm, path=geodir / "geometry.h5")
 
 # ## Regions
 #
