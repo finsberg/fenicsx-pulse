@@ -182,3 +182,79 @@ def test_physics_hash_ignores_solver_section(tmp_path):
     for sets in (['time.dt="0.05 s"'], ['load.0.profile.to_value="0.5 kPa"']):
         conf = load_config(write_cfg(tmp_path), sets=sets, environ={})
         assert physics_hash(conf) != base
+
+
+# --- [geometry] type = "file" -----------------------------------------------------------------
+
+
+def _slab_recipe(folder, dx=0.0005):
+    path = folder / "slab.toml"
+    path.write_text(
+        f'[generator]\ntype = "slab"\nlx = 0.002\nly = 0.001\nlz = 0.0005\ndx = {dx}\nunit = "m"\n',
+    )
+    return path
+
+
+def _file_conf(tmp_path, **geometry):
+    geometry = {"type": "file", "path": "slab.h5", **geometry}
+    return load_config(write_cfg(tmp_path, geometry=geometry), environ={})
+
+
+def test_paths_resolve_against_the_config(tmp_path):
+    (tmp_path / "sub").mkdir()
+    cfg = write_cfg(
+        tmp_path / "sub",
+        geometry={"type": "file", "path": "../slab.h5", "recipe": "slab.toml"},
+    )
+    conf = load_config(cfg, environ={})
+    assert conf.geometry.path == (tmp_path / "slab.h5").resolve()
+    assert conf.geometry.recipe == (tmp_path / "sub" / "slab.toml").resolve()
+
+
+def test_physics_hash_of_a_file_follows_its_recipe(tmp_path):
+    import cardiac_geometries as cg
+
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    if comm.rank == 0:
+        _slab_recipe(tmp_path)
+    comm.barrier()
+    conf = _file_conf(tmp_path, recipe="slab.toml")
+    first = physics_hash(conf)
+    cg.build(conf.geometry.recipe, conf.geometry.path, comm)
+    assert physics_hash(conf) == first  # the hash is of the recipe, not of the built file
+    comm.barrier()
+    if comm.rank == 0:
+        conf.geometry.path.unlink()
+    comm.barrier()
+    cg.build(conf.geometry.recipe, conf.geometry.path, comm)
+    assert physics_hash(conf) == first
+    comm.barrier()
+    if comm.rank == 0:
+        _slab_recipe(tmp_path, dx=0.00025)
+    comm.barrier()
+    assert physics_hash(conf) != first
+
+
+def test_physics_hash_of_a_file_without_recipe_follows_its_contents(tmp_path):
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    if comm.rank == 0:
+        (tmp_path / "a.h5").write_bytes(b"one")
+        (tmp_path / "b.h5").write_bytes(b"one")
+        (tmp_path / "c.h5").write_bytes(b"two")
+    comm.barrier()
+    a = physics_hash(_file_conf(tmp_path, path="a.h5"))
+    assert physics_hash(_file_conf(tmp_path, path="b.h5")) == a  # same contents, another path
+    assert physics_hash(_file_conf(tmp_path, path="c.h5")) != a
+
+
+def test_the_unit_of_a_file_is_not_hashed(tmp_path):
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    if comm.rank == 0:
+        (tmp_path / "a.h5").write_bytes(b"one")
+    comm.barrier()
+    assert physics_hash(_file_conf(tmp_path, path="a.h5", unit="cm")) == physics_hash(
+        _file_conf(tmp_path, path="a.h5"),
+    )

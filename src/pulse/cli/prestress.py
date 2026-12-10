@@ -32,7 +32,7 @@ from ..circulation import mL
 from ..units import mesh_factor
 from .bcs import _dirichlet, build_bcs
 from .config import Config, ConfigError, DirichletConfig
-from .geometry import CLIGeometry
+from .geometry import CLIGeometry, mesh_unit
 from .model import build_compressibility, build_material
 
 logger = logging.getLogger(__name__)
@@ -81,7 +81,7 @@ def prestress_hash(conf: Config) -> str:
 def cavity_volume(conf: Config, geo: CLIGeometry, marker: str, u: Any = None) -> float:
     """Volume (m^3) of the cavity bounded by ``marker``, summed over ranks."""
     local = geo.geometry.volume(marker, u=u)
-    return geo.mesh.comm.allreduce(local, op=MPI.SUM) * mesh_factor(conf.geometry.unit) ** 3
+    return geo.mesh.comm.allreduce(local, op=MPI.SUM) * mesh_factor(mesh_unit(conf, geo)) ** 3
 
 
 def _displacement_space(conf: Config, geo: CLIGeometry) -> Any:
@@ -118,7 +118,7 @@ def _unload(conf: Config, geo: CLIGeometry, targets: dict[str, float]) -> dolfin
         parameters={
             "u_space": conf.problem.u_space,
             "p_space": conf.problem.p_space,
-            "mesh_unit": conf.geometry.unit,
+            "mesh_unit": mesh_unit(conf, geo),
             "petsc_options": {**defaults["petsc_options"], **conf.solver.petsc_options},
         },
         targets=[
@@ -339,7 +339,7 @@ def _ramp_to_imaged(
         geometry=geo.geometry,
         bcs=bcs,
         cavities=[pulse.problem.Cavity(marker=m, volume=v) for m, v in volumes.items()],
-        parameters=problem_parameters(conf),
+        parameters=problem_parameters(conf, geo),
         monitor=monitor if monitor is not None else pulse.telemetry.NullMonitor(),
     )
     state: InflationState | None = None

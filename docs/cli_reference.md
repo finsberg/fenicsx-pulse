@@ -16,6 +16,26 @@ Quantities are strings with units, e.g. `"1 kPa"`.
 | `type` | 'folder' | `'folder'` |  |
 | `fibers` | FromGeometryFibers \| AxisFibers \| NoFibers | `FromGeometryFibers(type='from_geometry')` |  |
 
+### FileGeometry (`file`)
+
+A cardiac-geometriesx geometry file, optionally built from a recipe.
+
+    With a `recipe` the file is built (or rebuilt, when the recipe or a file it reads changed)
+    by `pulse geometry` and `pulse run`, and `pulse run --no-prepare` refuses a stale one. The
+    file's own length unit is the truth: `unit` need not be given, and a `unit` that differs
+    from the file's is warned about and ignored.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `unit` | str (optional) | – | Length unit of the mesh coordinates. Unset: the file's own, which is used in any case (a different value here only gives a warning) |
+| `scale` | float | `1.0` | Multiply the mesh coordinates by this factor when loading |
+| `folder` | path | `'geometry'` | type=folder: folder to read. Generated types: cache root, each mesh is cached in its own <hash>/ subfolder |
+| `quadrature_degree` | int | `4` | Quadrature degree of the forms |
+| `type` | 'file' | `'file'` |  |
+| `path` | path | **required** | The geometry file (.h5), relative to the config's folder |
+| `recipe` | path (optional) | – | A cardiac-geometriesx recipe (TOML), relative to the config's folder. The file at `path` is built from it by `pulse geometry` when missing or out of date |
+| `fibers` | FromGeometryFibers \| AxisFibers \| NoFibers | `FromGeometryFibers(type='from_geometry')` |  |
+
 ### BoxGeometry (`box`)
 
 Builtin box; facets tagged X0, X1, Y0, Y1, Z0, Z1 (values 1..6).

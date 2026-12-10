@@ -45,7 +45,7 @@ from ..units import mesh_factor
 from .bcs import build_bcs
 from .config import CAVITY_MARKERS, Config, ConfigError, coupled_markers, si
 from .coupling import build_coupling
-from .geometry import CLIGeometry, build_geometry, check_markers
+from .geometry import CLIGeometry, build_geometry, check_markers, mesh_unit
 from .loads import LoadSet, build_loads, make_load_variables, require_optional_packages
 from .log import add_logfile_handler, remove_logfile_handlers
 from .model import build_model
@@ -318,14 +318,14 @@ def check_config_markers(conf: Config, geo: CLIGeometry) -> None:
             )
 
 
-def problem_parameters(conf: Config) -> dict[str, Any]:
+def problem_parameters(conf: Config, geo: CLIGeometry | None = None) -> dict[str, Any]:
     """The StaticProblem parameters that the config sections ``[problem]`` etc. set."""
     defaults = pulse.StaticProblem.default_parameters()
     return {
         "u_space": conf.problem.u_space,
         "p_space": conf.problem.p_space,
         "rigid_body_constraint": conf.problem.rigid_body_constraint,
-        "mesh_unit": conf.geometry.unit,
+        "mesh_unit": conf.geometry.unit if geo is None else mesh_unit(conf, geo),
         "base_bc": pulse.BaseBC(conf.bcs.base_bc),
         "base_marker": conf.bcs.base_marker,
         "petsc_options": {**defaults["petsc_options"], **conf.solver.petsc_options},
@@ -348,7 +348,7 @@ def build_problem(
     coupling = coupling if coupling is not None else NoCoupling()
     cavities = coupling.cavities(geo.mesh)  # first: problem_kwargs may use what it creates
     extra = dict(coupling.problem_kwargs())
-    parameters = problem_parameters(conf)
+    parameters = problem_parameters(conf, geo)
     parameters.update(extra.pop("parameters", {}))
     kwargs = dict(
         model=model,
@@ -407,6 +407,11 @@ class MechanicsSimulation:
     def comm(self):
         return self.geo.mesh.comm
 
+    @property
+    def mesh_unit(self) -> str:
+        """The mesh's length unit (a file geometry's own, else ``[geometry] unit``)."""
+        return mesh_unit(self.conf, self.geo)
+
     def _tol(self) -> float:
         return 1e-9 * self.conf.time.dt_s()
 
@@ -423,7 +428,7 @@ class MechanicsSimulation:
 
     def volumes(self) -> dict[str, float]:
         """Cavity volumes in m^3 (summed over ranks: HeartGeometry.volume is rank-local)."""
-        factor = mesh_factor(self.conf.geometry.unit) ** 3
+        factor = mesh_factor(self.mesh_unit) ** 3
         out = {}
         for marker in self.cavity_markers():
             local = self.geo.geometry.volume(marker, u=self.problem.u)
@@ -743,6 +748,7 @@ def build_simulation(
     coupling: Any = None,
     hooks: Sequence[Any] = (),
     fresh: bool = False,
+    prepare: bool = True,
 ) -> MechanicsSimulation:
     """Build geometry, model, BCs, loads and problem. ``geometry``/``active_model``/``monitor``
     may be injected (simcardemsx); an injected active model replaces ``[active]``.
@@ -753,7 +759,7 @@ def build_simulation(
     it."""
     monitor = monitor if monitor is not None else NullMonitor()
     require_optional_packages(conf.load)
-    geo = geometry if geometry is not None else build_geometry(conf.geometry, comm)
+    geo = geometry if geometry is not None else build_geometry(conf.geometry, comm, prepare=prepare)
     check_config_markers(conf, geo)
     prestress: PrestressResult | None = None
     if conf.prestress is not None:
@@ -812,6 +818,7 @@ def run(
     *,
     restart: bool = False,
     overwrite: bool = False,
+    prepare: bool = True,
     comm=MPI.COMM_WORLD,
 ) -> Path:
     """Run the simulation described by ``conf``; return the output folder.
@@ -829,7 +836,13 @@ def run(
         else None
     )
     try:
-        sim = build_simulation(conf, comm, monitor=monitor, fresh=not restart)
+        sim = build_simulation(
+            conf,
+            comm,
+            monitor=monitor,
+            fresh=not restart,
+            prepare=prepare,
+        )
     except (ConfigError, SolverFailure):
         raise
     except Exception as e:

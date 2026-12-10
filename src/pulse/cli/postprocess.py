@@ -320,7 +320,7 @@ def run_post(conf: Config, comm=MPI.COMM_WORLD) -> Path:
     if not path.exists():
         raise ConfigError(f"No results found at {path}. Run `pulse run <config>` first.")
     _check_matches_run(conf, comm)
-    sim = build_simulation(conf, comm)
+    sim = build_simulation(conf, comm, prepare=False)
     times = read_result_times(path, comm)
     post = folder / "post"
     _on_rank0(comm, OSError, lambda: post.mkdir(parents=True, exist_ok=True))

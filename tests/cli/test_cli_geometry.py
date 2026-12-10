@@ -259,3 +259,242 @@ def test_slab_matches_cardiac_geometries(tmp_path):
     assert np.array_equal(geo.geometry.facet_tags.values, ref.ffun.values)
     assert dict(geo.markers) == dict(ref.markers)
     assert np.allclose(geo.f0.x.array, ref.f0.x.array, atol=1e-14)
+
+
+# --- type = "file": a geometry file, built from its recipe when stale -------------------------
+
+SLAB_RECIPE = """\
+[generator]
+type = "slab"
+lx = 0.002
+ly = 0.001
+lz = 0.0005
+dx = {dx}
+unit = "{unit}"
+"""
+
+
+def write_recipe(folder, dx=0.0005, unit="m"):
+    path = folder / "slab.toml"
+    path.write_text(SLAB_RECIPE.format(dx=dx, unit=unit))
+    return path
+
+
+def file_conf(folder, **kwargs):
+    from pulse.cli.config import FileGeometry
+
+    return FileGeometry(path=folder / "slab.h5", recipe=folder / "slab.toml", **kwargs)
+
+
+def n_cells(geo):
+    return geo.mesh.topology.index_map(geo.mesh.topology.dim).size_global
+
+
+def test_file_geometry_reads_the_file(tmp_path):
+    import cardiac_geometries as cg
+
+    tmp_path = MPI.COMM_WORLD.bcast(tmp_path, root=0)
+    if MPI.COMM_WORLD.rank == 0:
+        write_recipe(tmp_path)
+    MPI.COMM_WORLD.barrier()
+    cg.build(tmp_path / "slab.toml", tmp_path / "slab.h5", MPI.COMM_WORLD)
+    conf = file_conf(tmp_path)
+    assert conf.unit is None
+    assert conf.fibers.type == "from_geometry"
+    geo = build_geometry(conf, MPI.COMM_WORLD)
+    assert {"X0", "X1", "Y0", "Y1", "Z0", "Z1"} <= set(geo.markers)
+    assert geo.f0 is not None
+    assert geo.unit == "m"
+
+
+def test_recipe_is_built_once_and_rebuilt_when_stale(tmp_path):
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    if comm.rank == 0:
+        write_recipe(tmp_path)
+    comm.barrier()
+    conf = file_conf(tmp_path)
+    first = build_geometry(conf, comm)
+    stamp = conf.path.stat().st_mtime_ns
+    cells = n_cells(first)
+    comm.barrier()
+    build_geometry(conf, comm)
+    assert conf.path.stat().st_mtime_ns == stamp  # up to date: not rebuilt
+    comm.barrier()
+    if comm.rank == 0:
+        write_recipe(tmp_path, dx=0.00025)
+    comm.barrier()
+    again = build_geometry(conf, comm)
+    assert conf.path.stat().st_mtime_ns != stamp
+    assert n_cells(again) > cells
+
+
+def test_recipe_is_built_on_two_ranks(tmp_path):
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    if comm.rank == 0:
+        write_recipe(tmp_path)
+    comm.barrier()
+    geo = build_geometry(file_conf(tmp_path), comm)
+    counts = comm.allgather(n_cells(geo))
+    assert len(set(counts)) == 1
+    assert counts[0] > 0
+    assert [p.name for p in tmp_path.iterdir() if p.suffix == ".h5"] == ["slab.h5"]
+
+
+def test_no_prepare_refuses_a_stale_file(tmp_path):
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    if comm.rank == 0:
+        write_recipe(tmp_path)
+    comm.barrier()
+    conf = file_conf(tmp_path)
+    with pytest.raises(ConfigError, match=r"slab\.h5.*slab\.toml.*pulse geometry"):
+        build_geometry(conf, comm, prepare=False)
+    assert not conf.path.exists()  # nothing was built
+    build_geometry(conf, comm)
+    comm.barrier()
+    if comm.rank == 0:
+        write_recipe(tmp_path, dx=0.00025)
+    comm.barrier()
+    stamp = conf.path.stat().st_mtime_ns
+    with pytest.raises(ConfigError, match=r"slab\.h5.*slab\.toml.*pulse geometry"):
+        build_geometry(conf, comm, prepare=False)
+    assert conf.path.stat().st_mtime_ns == stamp
+
+
+def test_missing_file_without_a_recipe_names_the_file_and_the_command(tmp_path):
+    from pulse.cli.config import FileGeometry
+
+    conf = FileGeometry(path=tmp_path / "none.h5")
+    with pytest.raises(ConfigError, match=r"none\.h5.*pulse geometry"):
+        build_geometry(conf, MPI.COMM_WORLD)
+
+
+def test_file_unit_mismatch_warns(tmp_path):
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    if comm.rank == 0:
+        write_recipe(tmp_path)
+    comm.barrier()
+    with pytest.warns(UserWarning, match=r"'cm'.*'m'"):
+        geo = build_geometry(file_conf(tmp_path, unit="cm"), comm)
+    assert geo.unit == "m"
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert build_geometry(file_conf(tmp_path, unit="m"), comm).unit == "m"
+        assert build_geometry(file_conf(tmp_path), comm).unit == "m"
+
+
+def test_the_problem_gets_the_files_unit(tmp_path):
+    from cli_helpers import write_cfg
+
+    from pulse.cli.runner import build_simulation
+
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    if comm.rank == 0:
+        write_recipe(tmp_path)
+    comm.barrier()
+    geometry = {"type": "file", "path": "slab.h5", "recipe": "slab.toml", "unit": "cm"}
+    conf = load_config(write_cfg(tmp_path, geometry=geometry), environ={})
+    with pytest.warns(UserWarning):
+        sim = build_simulation(conf, comm)
+    assert sim.problem.parameters["mesh_unit"] == "m"
+    assert sim.mesh_unit == "m"
+
+
+def test_scale_is_refused_for_a_file(tmp_path):
+    from pydantic import ValidationError
+
+    from pulse.cli.config import FileGeometry
+
+    with pytest.raises(ValidationError, match="scale"):
+        FileGeometry(path=tmp_path / "a.h5", scale=0.001)
+
+
+def test_cli_run_no_prepare(tmp_path):
+    from cli_helpers import write_cfg
+
+    from pulse.cli import EXIT_CONFIG, main
+
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    if comm.rank == 0:
+        write_recipe(tmp_path)
+    comm.barrier()
+    geometry = {"type": "file", "path": "slab.h5", "recipe": "slab.toml"}
+    cfg = write_cfg(tmp_path, geometry=geometry, output={"folder": "out"})
+    assert main(["run", str(cfg), "--no-prepare"]) == EXIT_CONFIG
+    assert not (tmp_path / "out").exists()
+    assert not (tmp_path / "slab.h5").exists()
+
+
+def test_run_prepares_by_default(tmp_path):
+    from cli_helpers import write_cfg
+
+    from pulse.cli import EXIT_OK, main
+
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    if comm.rank == 0:
+        write_recipe(tmp_path)
+    comm.barrier()
+    geometry = {"type": "file", "path": "slab.h5", "recipe": "slab.toml"}
+    cfg = write_cfg(tmp_path, geometry=geometry, output={"folder": "out"})
+    assert main(["run", str(cfg)]) == EXIT_OK
+    assert (tmp_path / "slab.h5").exists()
+    assert main(["run", str(cfg), "--no-prepare", "--overwrite"]) == EXIT_OK
+
+
+def test_geometry_command_prepares_and_post_does_not_build(tmp_path):
+    from cli_helpers import write_cfg
+
+    from pulse.cli import EXIT_OK, main
+    from pulse.cli.postprocess import run_post
+
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    if comm.rank == 0:
+        write_recipe(tmp_path)
+    comm.barrier()
+    geometry = {"type": "file", "path": "slab.h5", "recipe": "slab.toml"}
+    cfg = write_cfg(tmp_path, geometry=geometry, output={"folder": "out"})
+    conf = load_config(cfg, environ={})
+    with pytest.raises(ConfigError, match="results"):  # no results: refused before any build
+        run_post(conf, comm)
+    assert not conf.geometry.path.exists()
+    assert main(["geometry", str(cfg)]) == EXIT_OK
+    assert conf.geometry.path.exists()
+
+
+def test_post_does_not_build(tmp_path, monkeypatch):
+    from cli_helpers import write_cfg
+
+    import pulse.cli.postprocess as post
+
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    if comm.rank == 0:
+        write_recipe(tmp_path)
+    comm.barrier()
+    geometry = {"type": "file", "path": "slab.h5", "recipe": "slab.toml"}
+    conf = load_config(write_cfg(tmp_path, geometry=geometry), environ={})
+    seen = {}
+
+    def fake_build(conf_, comm_, **kwargs):
+        seen.update(kwargs)
+        raise ConfigError("stop")
+
+    monkeypatch.setattr(post, "_check_matches_run", lambda *a: None)
+    monkeypatch.setattr(post, "build_simulation", fake_build)
+    if comm.rank == 0:
+        (conf.output.folder).mkdir(parents=True, exist_ok=True)
+        (conf.output.folder / "results.h5").touch()
+    comm.barrier()
+    with pytest.raises(ConfigError, match="stop"):
+        post.run_post(conf, comm)
+    assert seen == {"prepare": False}
+    assert not conf.geometry.path.exists()

@@ -149,6 +149,45 @@ class FolderGeometry(_GeometryBase):
     fibers: FibersConfig = Field(default_factory=FromGeometryFibers)
 
 
+class FileGeometry(_GeometryBase):
+    """A cardiac-geometriesx geometry file, optionally built from a recipe.
+
+    With a `recipe` the file is built (or rebuilt, when the recipe or a file it reads changed)
+    by `pulse geometry` and `pulse run`, and `pulse run --no-prepare` refuses a stale one. The
+    file's own length unit is the truth: `unit` need not be given, and a `unit` that differs
+    from the file's is warned about and ignored.
+    """
+
+    type: Literal["file"] = "file"
+    path: Path = Field(description="The geometry file (.h5), relative to the config's folder")
+    recipe: Path | None = Field(
+        default=None,
+        description="A cardiac-geometriesx recipe (TOML), relative to the config's folder. The "
+        "file at `path` is built from it by `pulse geometry` when missing or out of date",
+    )
+    unit: str | None = Field(  # type: ignore[assignment]
+        default=None,
+        description="Length unit of the mesh coordinates. Unset: the file's own, which is used "
+        "in any case (a different value here only gives a warning)",
+    )
+    fibers: FibersConfig = Field(default_factory=FromGeometryFibers)
+
+    @field_validator("unit")
+    @classmethod
+    def _is_length(cls, v: str | None) -> str | None:  # type: ignore[override]
+        return None if v is None else _check_unit_name(v, "m", "geometry.unit")
+
+    @field_validator("scale")
+    @classmethod
+    def _no_scale(cls, v: float) -> float:
+        if v != 1.0:
+            raise ValueError(
+                "geometry.scale is not supported for type = 'file': the file's coordinates are "
+                "used as they are (rescale the file, or its recipe)",
+            )
+        return v
+
+
 class BoxGeometry(_GeometryBase):
     """Builtin box; facets tagged X0, X1, Y0, Y1, Z0, Z1 (values 1..6)."""
 
@@ -270,6 +309,7 @@ CAVITY_MARKERS = ("ENDO", "LV", "RV")
 GeometryConfig = Annotated[
     Union[
         FolderGeometry,
+        FileGeometry,
         BoxGeometry,
         SlabGeometry,
         LVEllipsoidGeometry,

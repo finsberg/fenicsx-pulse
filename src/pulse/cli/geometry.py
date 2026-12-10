@@ -11,6 +11,7 @@ import logging
 import os
 import shutil
 import uuid
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -29,6 +30,7 @@ from .config import (
     BoxGeometry,
     ConfigError,
     FibersConfig,
+    FileGeometry,
     GeometryConfig,
 )
 
@@ -48,6 +50,7 @@ class CLIGeometry:
     n0: Any = None
     cfun: dolfinx.mesh.MeshTags | None = None
     vfun: dolfinx.mesh.MeshTags | None = None
+    unit: str | None = None  # the mesh's length unit; unset: the config's `geometry.unit`
 
     @property
     def mesh(self) -> dolfinx.mesh.Mesh:
@@ -56,6 +59,14 @@ class CLIGeometry:
     @property
     def markers(self) -> dict[str, tuple[int, int]]:
         return self.geometry.markers
+
+
+def mesh_unit(conf: Any, geo: CLIGeometry) -> str:
+    """The length unit of ``geo``'s mesh: the geometry's own (a file's), else ``[geometry] unit``.
+
+    ``conf`` is the whole :class:`Config`.
+    """
+    return geo.unit or conf.geometry.unit
 
 
 def get_marker(geo: CLIGeometry, name: str) -> tuple[int, int]:
@@ -284,7 +295,7 @@ def _box(conf: BoxGeometry, comm: MPI.Intracomm) -> CLIGeometry:
         metadata={"quadrature_degree": conf.quadrature_degree},
     )
     f0, s0, n0 = _axis_fibers(mesh, conf.fibers)
-    return CLIGeometry(geometry=geometry, f0=f0, s0=s0, n0=n0)
+    return CLIGeometry(geometry=geometry, f0=f0, s0=s0, n0=n0, unit=conf.unit)
 
 
 def _from_folder(folder: Path, conf: GeometryConfig, comm: MPI.Intracomm) -> CLIGeometry:
@@ -297,6 +308,11 @@ def _from_folder(folder: Path, conf: GeometryConfig, comm: MPI.Intracomm) -> CLI
     if path is None:
         raise ConfigError(f"Geometry folder {folder} holds no geometry.h5 or geometry.bp")
     g = cg.geometry.Geometry.from_file(comm=comm, path=path)
+    return _geometry_of(g, conf, conf.unit)
+
+
+def _geometry_of(g: Any, conf: GeometryConfig, unit: str | None) -> CLIGeometry:
+    """The :class:`CLIGeometry` of a cardiac-geometriesx ``Geometry`` read from a file."""
     if conf.type == "ukb":
         g.markers = {UKB_MARKER_NAMES.get(name, name): tag for name, tag in g.markers.items()}
     if conf.scale != 1.0:
@@ -322,12 +338,85 @@ def _from_folder(folder: Path, conf: GeometryConfig, comm: MPI.Intracomm) -> CLI
         n0=n0,
         cfun=g.cfun,
         vfun=getattr(g, "vfun", None),
+        unit=unit,
     )
 
 
-def build_geometry(conf: GeometryConfig, comm: MPI.Intracomm = MPI.COMM_WORLD) -> CLIGeometry:
+def _prepare_file(conf: FileGeometry, comm: MPI.Intracomm, prepare: bool) -> Path:
+    """The geometry file of ``conf``, built from its recipe first when that is stale.
+
+    Collective: every rank takes the same branch. Without ``prepare`` nothing is built, and a
+    missing or stale file is a :class:`ConfigError` that points at ``pulse geometry``.
+    """
+    import cardiac_geometries as cg
+    from cardiac_geometries import recipe
+
+    path = Path(conf.path)
+    if conf.recipe is None:
+        if not comm.bcast(path.is_file() if comm.rank == 0 else None, root=0):
+            raise ConfigError(
+                f"Geometry file {path} does not exist, and [geometry] sets no recipe to build "
+                "it from: set `recipe`, or make the file, and run `pulse geometry`",
+            )
+        return path
+    try:
+        current = recipe.up_to_date(conf.recipe, path, comm)
+    except (ValueError, FileNotFoundError) as e:
+        raise ConfigError(f"geometry.recipe {conf.recipe}: {e}") from e
+    if current:
+        logger.info(f"Reusing {path}, built from {conf.recipe}")
+        return path
+    if not prepare:
+        raise ConfigError(
+            f"Geometry file {path} is missing or out of date with its recipe {conf.recipe} "
+            "(--no-prepare builds nothing): run `pulse geometry` to build it",
+        )
+    logger.info(f"Building {path} from {conf.recipe}")
+    try:
+        cg.build(conf.recipe, path, comm)
+    except (ValueError, FileNotFoundError) as e:
+        raise ConfigError(f"geometry.recipe {conf.recipe}: {e}") from e
+    gc.collect()  # see ensure_generated: collective destructors must fire together
+    comm.barrier()
+    return path
+
+
+def _from_file(conf: FileGeometry, comm: MPI.Intracomm, prepare: bool) -> CLIGeometry:
+    import cardiac_geometries as cg
+
+    path = _prepare_file(conf, comm, prepare)
+    g = cg.geometry.Geometry.from_file(comm=comm, path=path)
+    unit = g.unit
+    if unit is None:
+        if conf.unit is None:
+            raise ConfigError(f"Geometry file {path} records no length unit: set geometry.unit")
+        unit = conf.unit
+    elif conf.unit is not None and conf.unit != unit:
+        warnings.warn(
+            f"geometry.unit = {conf.unit!r} differs from the unit {unit!r} that {path} records; "
+            f"using {unit!r}",
+            UserWarning,
+            stacklevel=3,
+        )
+    return _geometry_of(g, conf, unit)
+
+
+def build_geometry(
+    conf: GeometryConfig,
+    comm: MPI.Intracomm = MPI.COMM_WORLD,
+    *,
+    prepare: bool = True,
+) -> CLIGeometry:
+    """The mesh, markers and fibres of ``[geometry]``.
+
+    ``prepare`` lets a ``type = "file"`` with a recipe build its file when that is missing or
+    stale; without it such a file is a :class:`ConfigError` and nothing is built. The other
+    types build their own cache regardless, as they always did.
+    """
     if conf.type == "box":
         return _box(conf, comm)
+    if conf.type == "file":
+        return _from_file(conf, comm, prepare)
     if conf.type == "folder":
         return _from_folder(conf.folder, conf, comm)
     if conf.type in GENERATED_GEOMETRY_TYPES:

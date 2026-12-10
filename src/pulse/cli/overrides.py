@@ -204,6 +204,10 @@ def load_config(
 
     base = path.parent.resolve()
     conf.geometry.folder = _resolve(base, conf.geometry.folder)
+    if conf.geometry.type == "file":
+        conf.geometry.path = _resolve(base, conf.geometry.path)
+        if conf.geometry.recipe is not None:
+            conf.geometry.recipe = _resolve(base, conf.geometry.recipe)
     conf.output.folder = _resolve(base, conf.output.folder)
     for load in conf.load:
         if isinstance(load.profile, TableProfile) and load.profile.file is not None:
@@ -268,6 +272,32 @@ def file_hash(path: Path) -> str:
         raise ConfigError(f"{path}: file not found") from e
 
 
+def _file_geometry_physics(geometry: Any, dumped: dict[str, Any]) -> dict[str, Any]:
+    """The `[geometry]` entries of a `type = "file"` that are physics.
+
+    Neither the paths nor the unit (the file's own) are: with a recipe the file is what the
+    recipe, and the files it reads, make (cardiac-geometriesx records both in the built file,
+    and `resolve` gives them without building it), without one it is the file's contents.
+    Collective over COMM_WORLD (the recipe is read on rank 0).
+    """
+    from mpi4py import MPI
+
+    for key in ("path", "recipe", "folder", "unit"):
+        dumped.pop(key, None)
+    if geometry.recipe is None:
+        dumped["file"] = file_hash(geometry.path)
+        return dumped
+    from cardiac_geometries import recipe
+
+    try:
+        resolved = recipe.resolve(geometry.recipe, MPI.COMM_WORLD)
+    except (ValueError, FileNotFoundError) as e:
+        raise ConfigError(f"geometry.recipe {geometry.recipe}: {e}") from e
+    dumped["recipe"] = resolved.recipe
+    dumped["inputs"] = resolved.inputs
+    return dumped
+
+
 def physics_hash(conf: Config) -> str:
     """Hash of everything that must not change across a restart (or between run and post).
 
@@ -293,6 +323,8 @@ def physics_hash(conf: Config) -> str:
                 dumped["profile"].pop(key)
     if data["geometry"].get("type") != "folder":
         data["geometry"].pop("folder", None)
+    if conf.geometry.type == "file":
+        data["geometry"] = _file_geometry_physics(conf.geometry, data["geometry"])
     if data["geometry"].get("ldrb", 0) is None:  # added after 0.11: keep old hashes
         data["geometry"].pop("ldrb")
     # `bcs.robin.normal` (added after 0.11) is dropped where the BC still does what it did
