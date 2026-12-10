@@ -2,6 +2,7 @@ import logging
 
 from mpi4py import MPI
 
+import pytest
 from cli_helpers import write_cfg
 
 import pulse.cli
@@ -92,6 +93,7 @@ def test_unit_cube_template_runs(tmp_path):
     assert pulse.cli is not None
 
 
+@pytest.mark.skip_in_parallel
 def test_the_runner_exports_are_importable_and_pulse_cli_stays_lazy():
     import subprocess
     import sys

@@ -201,7 +201,7 @@ def _file_conf(tmp_path, **geometry):
 
 
 def test_paths_resolve_against_the_config(tmp_path):
-    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub").mkdir(exist_ok=True)
     cfg = write_cfg(
         tmp_path / "sub",
         geometry={"type": "file", "path": "../slab.h5", "recipe": "slab.toml"},

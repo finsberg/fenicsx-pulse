@@ -81,12 +81,14 @@ def _compare(imports: tuple[str, str], other: str) -> str:
     )
 
 
+@pytest.mark.skip_in_parallel  # the subprocess cannot initialise MPI under mpirun
 @pytest.mark.parametrize("order", [("pulse.cli.config", "other"), ("other", "pulse.cli.config")])
 def test_configs_imported_in_either_order_share_a_registry(tmp_path, order):
     (tmp_path / "other.py").write_text(STAND_IN)
     _run_in_subprocess(_compare(order, "other"), tmp_path)
 
 
+@pytest.mark.skip_in_parallel
 @pytest.mark.skipif(not have_beat, reason="beat is not importable")
 @pytest.mark.xfail(
     strict=True,

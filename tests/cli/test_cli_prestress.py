@@ -253,13 +253,14 @@ def test_prestress_hash_of_a_region_is_what_it_was_before_markers_and_scale(tmp_
     assert prestress_hash(other) != prestress_hash(conf)
 
 
+@pytest.mark.skip_in_parallel  # writes files, no MPI in the hash
 def test_prestress_hash_follows_the_geometry_file_not_its_path(tmp_path):
     import shutil
 
     a = tmp_path / "a"
     b = tmp_path / "b"
-    a.mkdir()
-    b.mkdir()
+    a.mkdir(exist_ok=True)
+    b.mkdir(exist_ok=True)
     (a / "g.h5").write_bytes(b"one")
     geometry = {"type": "file", "path": "g.h5"}
     first = prestress_hash(_cycle_conf(a, geometry))
@@ -270,6 +271,7 @@ def test_prestress_hash_follows_the_geometry_file_not_its_path(tmp_path):
     assert prestress_hash(_cycle_conf(b, geometry)) == prestress_hash(_cycle_conf(a, geometry))
 
 
+@pytest.mark.skip_in_parallel  # writes files, no MPI in the hash
 def test_prestress_hash_follows_the_geometry_recipe(tmp_path):
     from test_cli_geometry import write_recipe
 
