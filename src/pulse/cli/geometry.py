@@ -76,7 +76,10 @@ def _geometry_hash(conf: GeometryConfig) -> str:
     # unit/scale/quadrature_degree don't change the generated mesh files; folder is the cache
     # location itself. fibers stays in: it drives create_fibers. ldrb (added after 0.11) is
     # left out while unset, so that existing caches keep their hash.
-    exclude = {"folder", "unit", "scale", "quadrature_degree"}
+    # The slab's unit is written into its file, so it is part of the mesh.
+    exclude = {"folder", "scale", "quadrature_degree"}
+    if conf.type != "slab":
+        exclude.add("unit")
     data = conf.model_dump(mode="json", exclude=exclude)
     if data.get("ldrb", 0) is None:
         data.pop("ldrb")

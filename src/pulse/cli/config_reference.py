@@ -26,6 +26,7 @@ SECTIONS: list[tuple[str, list[type[BaseModel]]]] = [
         [
             c.FolderGeometry,
             c.BoxGeometry,
+            c.SlabGeometry,
             c.LVEllipsoidGeometry,
             c.BiVEllipsoidGeometry,
             c.CylinderGeometry,

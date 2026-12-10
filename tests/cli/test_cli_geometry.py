@@ -10,6 +10,7 @@ from pulse.cli.config import (
     FolderGeometry,
     LDRBAngles,
     LVEllipsoidGeometry,
+    SlabGeometry,
     UKBGeometry,
 )
 from pulse.cli.geometry import (
@@ -199,3 +200,62 @@ def test_a_folder_without_a_geometry_file_is_refused(tmp_path):
     conf = FolderGeometry(folder=tmp_path, fibers={"type": "none"})
     with pytest.raises(ConfigError, match="holds no geometry.h5 or geometry.bp"):
         _from_folder(tmp_path, conf, MPI.COMM_SELF)
+
+
+def test_slab_defaults_are_si():
+    g = SlabGeometry()
+    assert g.unit == "m"
+    assert (g.lx, g.ly, g.lz, g.dx) == (0.02, 0.007, 0.003, 0.001)
+
+
+def test_slab_unit_changes_the_cache(tmp_path):
+    m = SlabGeometry(folder=tmp_path, unit="m")
+    cm = SlabGeometry(folder=tmp_path, unit="cm")
+    assert cache_folder(m) != cache_folder(cm)
+    assert m.generator_kwargs()["unit"] == "m"
+
+
+@pytest.mark.slow
+@pytest.mark.skip_in_parallel
+def test_slab_unit_reaches_the_file(tmp_path):
+    import cardiac_geometries as cg
+
+    conf = SlabGeometry(
+        folder=tmp_path,
+        unit="cm",
+        lx=0.2,
+        ly=0.1,
+        lz=0.05,
+        dx=0.05,
+        quadrature_degree=2,
+    )
+    build_geometry(conf)
+    path = cg.geometry.find_geometry_file(cache_folder(conf))
+    g = cg.geometry.Geometry.from_file(comm=MPI.COMM_WORLD, path=path)
+    assert g.unit == "cm"
+    assert conf.unit == "cm"  # runner.py passes conf.geometry.unit as mesh_unit
+
+
+@pytest.mark.slow
+@pytest.mark.skip_in_parallel
+def test_slab_matches_cardiac_geometries(tmp_path):
+    import cardiac_geometries as cg
+
+    dims = {"lx": 0.002, "ly": 0.001, "lz": 0.0005, "dx": 0.0005}
+    conf = SlabGeometry(folder=tmp_path / "cache", **dims)
+    geo = build_geometry(conf)
+    cg.mesh.slab(tmp_path / "ref", unit="m", comm=MPI.COMM_WORLD, **dims)
+    # read back like pulse does: the in-memory mesh is in generation order, the file's is not
+    ref = cg.geometry.Geometry.from_file(
+        comm=MPI.COMM_WORLD,
+        path=cg.geometry.find_geometry_file(tmp_path / "ref"),
+    )
+    assert ref.unit == "m"
+    assert conf.unit == "m"
+    x = geo.geometry.mesh.geometry.x
+    assert x.shape == ref.mesh.geometry.x.shape
+    assert np.allclose(x, ref.mesh.geometry.x, atol=1e-14)
+    assert ref.ffun is not None
+    assert np.array_equal(geo.geometry.facet_tags.values, ref.ffun.values)
+    assert dict(geo.markers) == dict(ref.markers)
+    assert np.allclose(geo.f0.x.array, ref.f0.x.array, atol=1e-14)

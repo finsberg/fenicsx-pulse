@@ -36,6 +36,28 @@ Builtin box; facets tagged X0, X1, Y0, Y1, Z0, Z1 (values 1..6).
 | `cell_type` | 'tetrahedron' \| 'hexahedron' | `'tetrahedron'` |  |
 | `fibers` | FromGeometryFibers \| AxisFibers \| NoFibers | `AxisFibers(type='axis', direction='x')` |  |
 
+### SlabGeometry (`slab`)
+
+cardiac_geometries.mesh.slab; beat's 20 x 7 x 3 mm slab, written in metres.
+
+    Unlike the other generated types, ``unit`` is passed to the generator, so the file records it.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `unit` | str | `'m'` | Length unit of the mesh coordinates (after `scale`); passed to the problem as mesh_unit |
+| `scale` | float | `1.0` | Multiply the mesh coordinates by this factor when loading |
+| `folder` | path | `'geometry'` | type=folder: folder to read. Generated types: cache root, each mesh is cached in its own <hash>/ subfolder |
+| `quadrature_degree` | int | `4` | Quadrature degree of the forms |
+| `fiber_angle_endo` | float | `60.0` |  |
+| `fiber_angle_epi` | float | `-60.0` |  |
+| `fiber_space` | str | `'P_1'` |  |
+| `fibers` | FromGeometryFibers \| AxisFibers \| NoFibers | `FromGeometryFibers(type='from_geometry')` |  |
+| `type` | 'slab' | `'slab'` |  |
+| `lx` | float | `0.02` |  |
+| `ly` | float | `0.007` |  |
+| `lz` | float | `0.003` |  |
+| `dx` | float | `0.001` |  |
+
 ### LVEllipsoidGeometry (`lv_ellipsoid`)
 
 | Field | Type | Default | Description |

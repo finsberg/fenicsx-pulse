@@ -170,6 +170,22 @@ class _FiberAngles(_GeometryBase):
     fibers: FibersConfig = Field(default_factory=FromGeometryFibers)
 
 
+class SlabGeometry(_FiberAngles):
+    """cardiac_geometries.mesh.slab; beat's 20 x 7 x 3 mm slab, written in metres.
+
+    Unlike the other generated types, ``unit`` is passed to the generator, so the file records it.
+    """
+
+    type: Literal["slab"] = "slab"
+    lx: float = 0.02
+    ly: float = 0.007
+    lz: float = 0.003
+    dx: float = 0.001
+
+    def generator_kwargs(self) -> dict[str, Any]:
+        return {**super().generator_kwargs(), "unit": self.unit}
+
+
 class LVEllipsoidGeometry(_FiberAngles):
     type: Literal["lv_ellipsoid"] = "lv_ellipsoid"
     r_short_endo: float = 7.0
@@ -239,9 +255,10 @@ class UKBGeometry(_FiberAngles):
     )
 
 
-GENERATED_GEOMETRY_TYPES = ("lv_ellipsoid", "biv_ellipsoid", "cylinder", "ukb")
+GENERATED_GEOMETRY_TYPES = ("slab", "lv_ellipsoid", "biv_ellipsoid", "cylinder", "ukb")
 # config type -> cardiac_geometries.mesh function name
 GENERATORS = {
+    "slab": "slab",
     "lv_ellipsoid": "lv_ellipsoid",
     "biv_ellipsoid": "biv_ellipsoid",
     "cylinder": "cylinder_D_shaped",
@@ -254,6 +271,7 @@ GeometryConfig = Annotated[
     Union[
         FolderGeometry,
         BoxGeometry,
+        SlabGeometry,
         LVEllipsoidGeometry,
         BiVEllipsoidGeometry,
         CylinderGeometry,
