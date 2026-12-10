@@ -744,7 +744,23 @@ class MechanicsSimulation:
         logger.info(f"Restarting from t={t} s (step {self.step_index})")
 
 
-def build_simulation(
+@dataclass(slots=True)
+class MechanicsParts:
+    """What :func:`build_mechanics` returns: the mechanics, without the simulation object."""
+
+    geo: CLIGeometry
+    model: Any
+    bcs: Any
+    loads: LoadSet
+    coupling: Any
+    problem: Any
+    dt_constant: Any
+    monitor: Any
+    prestress: Any
+    inflation: Any
+
+
+def build_mechanics(
     conf: Config,
     comm=MPI.COMM_WORLD,
     *,
@@ -752,17 +768,14 @@ def build_simulation(
     active_model: Any = None,
     monitor: Any = None,
     coupling: Any = None,
-    hooks: Sequence[Any] = (),
     fresh: bool = False,
     prepare: bool = True,
-) -> MechanicsSimulation:
-    """Build geometry, model, BCs, loads and problem. ``geometry``/``active_model``/``monitor``
-    may be injected (simcardemsx); an injected active model replaces ``[active]``.
-    ``coupling`` replaces ``[circulation]``; ``hooks`` are advanced, committed and rolled back
-    with every step (see ``pulse.coupling.StepHook``). ``fresh`` marks a new run (not a restart
-    or post-processing): a missing prestress cache is then expected, not warned about, and the
-    chambers are re-inflated; ``start()`` refuses a run with ``inflate_steps > 0`` built without
-    it."""
+) -> MechanicsParts:
+    """Build geometry, model, BCs, loads and problem, and nothing else: no output folder, no
+    simulation object. ``geometry``/``active_model``/``monitor`` may be injected (simcardemsx);
+    an injected active model replaces ``[active]`` and ``coupling`` replaces ``[circulation]``.
+    ``fresh`` marks a new run (not a restart or post-processing): a missing prestress cache is
+    then expected, not warned about, and the chambers are re-inflated."""
     monitor = monitor if monitor is not None else NullMonitor()
     require_optional_packages(conf.load)
     geo = geometry if geometry is not None else build_geometry(conf.geometry, comm, prepare=prepare)
@@ -804,18 +817,61 @@ def build_simulation(
             )
     problem, dt_constant = build_problem(conf, geo, model, bcs, monitor=monitor, coupling=coupling)
     coupling.attach(problem)
-    return MechanicsSimulation(
-        conf=conf,
+    return MechanicsParts(
         geo=geo,
-        problem=problem,
+        model=model,
+        bcs=bcs,
         loads=loads,
-        t=conf.time.start_s(),
+        coupling=coupling,
+        problem=problem,
         dt_constant=dt_constant,
         monitor=monitor,
-        coupling=coupling,
-        hooks=list(hooks),
         prestress=prestress,
         inflation=inflation,
+    )
+
+
+def build_simulation(
+    conf: Config,
+    comm=MPI.COMM_WORLD,
+    *,
+    geometry: CLIGeometry | None = None,
+    active_model: Any = None,
+    monitor: Any = None,
+    coupling: Any = None,
+    hooks: Sequence[Any] = (),
+    fresh: bool = False,
+    prepare: bool = True,
+) -> MechanicsSimulation:
+    """Build geometry, model, BCs, loads and problem. ``geometry``/``active_model``/``monitor``
+    may be injected (simcardemsx); an injected active model replaces ``[active]``.
+    ``coupling`` replaces ``[circulation]``; ``hooks`` are advanced, committed and rolled back
+    with every step (see ``pulse.coupling.StepHook``). ``fresh`` marks a new run (not a restart
+    or post-processing): a missing prestress cache is then expected, not warned about, and the
+    chambers are re-inflated; ``start()`` refuses a run with ``inflate_steps > 0`` built without
+    it."""
+    parts = build_mechanics(
+        conf,
+        comm,
+        geometry=geometry,
+        active_model=active_model,
+        monitor=monitor,
+        coupling=coupling,
+        fresh=fresh,
+        prepare=prepare,
+    )
+    return MechanicsSimulation(
+        conf=conf,
+        geo=parts.geo,
+        problem=parts.problem,
+        loads=parts.loads,
+        t=conf.time.start_s(),
+        dt_constant=parts.dt_constant,
+        monitor=parts.monitor,
+        coupling=parts.coupling,
+        hooks=list(hooks),
+        prestress=parts.prestress,
+        inflation=parts.inflation,
     )
 
 

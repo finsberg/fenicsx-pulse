@@ -302,4 +302,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     return EXIT_OK
 
 
-__all__ = ["main"]
+__all__ = ["main", "build_mechanics", "build_simulation", "MechanicsParts"]
+
+
+def __getattr__(name: str):
+    # Lazy: the runner needs the ``cli`` extra and dolfinx, which ``pulse.cli`` must not import
+    # at module load (the argument parser runs first and reports a missing extra).
+    if name in ("build_mechanics", "build_simulation", "MechanicsParts"):
+        from . import runner
+
+        return getattr(runner, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
