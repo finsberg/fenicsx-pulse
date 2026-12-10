@@ -9,7 +9,7 @@ import csv
 import json
 import logging
 from pathlib import Path
-from typing import Any, Callable, Iterable, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from mpi4py import MPI
 
@@ -246,19 +246,41 @@ def _shade_phases(ax: Any, t: np.ndarray, phase: np.ndarray) -> None:
             start = i
 
 
+def read_loads(folder: Path) -> dict[str, np.ndarray]:
+    """``t`` and every other column of loads.csv as float arrays; ``{}`` when it has no rows."""
+    with open(folder / LOADS) as f:
+        rows = list(csv.DictReader(f))
+    if not rows:
+        return {}
+    return {k: np.array([float(r[k]) for r in rows]) for k in rows[0]}
+
+
 def _plots(folder: Path, post: Path, load_names: Sequence[str]) -> None:
     """loads.png, cavities.png, pv_loop_<marker>.png and circulation.png from loads.csv."""
+    plot_columns(read_loads(folder), post, load_names)
+
+
+def plot_columns(
+    columns: Mapping[str, np.ndarray],
+    post: Path,
+    load_names: Sequence[str] = (),
+) -> list[Path]:
+    """Draw loads.png, cavities.png, pv_loop_<marker>.png and circulation.png as far as
+    ``columns`` allow, and return the paths written.
+
+    ``columns["t"]`` is in seconds and the others are pulse's SI names (see
+    :func:`column_groups`).
+    """
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    with open(folder / LOADS) as f:
-        rows = list(csv.DictReader(f))
-    if not rows:
-        return
-    t = np.array([float(r["t"]) for r in rows])
-    columns = {k: np.array([float(r[k]) for r in rows]) for k in rows[0] if k != "t"}
+    written: list[Path] = []
+    if "t" not in columns:
+        return written
+    t = columns["t"]
+    columns = {k: v for k, v in columns.items() if k != "t"}
     groups = column_groups(columns, load_names)
 
     if groups["loads"]:
@@ -269,6 +291,7 @@ def _plots(folder: Path, post: Path, load_names: Sequence[str]) -> None:
         ax.legend()
         fig.tight_layout()
         fig.savefig(post / "loads.png")
+        written.append(post / "loads.png")
         plt.close(fig)
 
     markers = groups["cavities"]
@@ -286,6 +309,7 @@ def _plots(folder: Path, post: Path, load_names: Sequence[str]) -> None:
         ax_p.legend()
         fig.tight_layout()
         fig.savefig(post / "cavities.png")
+        written.append(post / "cavities.png")
         plt.close(fig)
         for m in markers:
             fig, ax = plt.subplots(figsize=(5, 4))
@@ -293,6 +317,7 @@ def _plots(folder: Path, post: Path, load_names: Sequence[str]) -> None:
             ax.set(xlabel="volume [mL]", ylabel="pressure [mmHg]", title=f"PV loop {m}")
             fig.tight_layout()
             fig.savefig(post / f"pv_loop_{m}.png")
+            written.append(post / f"pv_loop_{m}.png")
             plt.close(fig)
 
     circ = groups["circulation"]
@@ -311,7 +336,9 @@ def _plots(folder: Path, post: Path, load_names: Sequence[str]) -> None:
             ax.legend(fontsize="small")
         fig.tight_layout()
         fig.savefig(post / "circulation.png")
+        written.append(post / "circulation.png")
         plt.close(fig)
+    return written
 
 
 def run_post(conf: Config, comm=MPI.COMM_WORLD) -> Path:

@@ -5,7 +5,7 @@ from cli_helpers import write_cfg
 
 from pulse.cli.config import ConfigError
 from pulse.cli.overrides import load_config
-from pulse.cli.postprocess import _plots, column_groups, run_post
+from pulse.cli.postprocess import _plots, column_groups, plot_columns, read_loads, run_post
 from pulse.cli.runner import run
 
 
@@ -89,3 +89,43 @@ def test_post_writes_coupled_plots(tmp_path):
     _plots(folder, post, ["activation"])
     names = {p.name for p in post.iterdir()}
     assert {"loads.png", "cavities.png", "pv_loop_LV.png", "circulation.png"} <= names
+
+
+@pytest.mark.skip_in_parallel
+def test_plots_from_columns_equal_plots_from_loads_csv(tmp_path):
+    pytest.importorskip("matplotlib")
+    folder = tmp_path / "out"
+    post_a, post_b = tmp_path / "a", tmp_path / "b"
+    for p in (folder, post_a, post_b):
+        p.mkdir(parents=True, exist_ok=True)
+    header = "t,activation,volume_ENDO,pressure_ENDO,phase_ENDO,circ_V_LA,circ_p_AR_SYS\n"
+    rows = "".join(
+        f"{0.001 * i},{100.0 * i},{1e-4 + 1e-6 * i},{1000.0 + 50 * i},{min(i // 2, 4)},"
+        f"{50 + i},{80 - i}\n"
+        for i in range(10)
+    )
+    (folder / "loads.csv").write_text(header + rows)
+    written = plot_columns(read_loads(folder), post_a, ["activation"])
+    _plots(folder, post_b, ["activation"])
+    assert {p.name for p in written} == {
+        "loads.png", "cavities.png", "pv_loop_ENDO.png", "circulation.png",
+    }  # fmt: skip
+    assert {p.name for p in post_a.iterdir()} == {p.name for p in post_b.iterdir()}
+    for p in post_a.iterdir():
+        assert p.read_bytes() == (post_b / p.name).read_bytes()
+
+
+@pytest.mark.skip_in_parallel
+def test_plot_columns_draws_what_it_has(tmp_path):
+    import numpy as np
+
+    pytest.importorskip("matplotlib")
+    written = plot_columns(
+        {"t": np.linspace(0, 1, 5), "activation": np.arange(5.0)},
+        tmp_path,
+        ["activation"],
+    )
+    assert [p.name for p in written] == ["loads.png"]
+    assert {p.name for p in tmp_path.iterdir()} == {"loads.png"}
+    (tmp_path / "loads.csv").write_text("t,activation\n")
+    assert read_loads(tmp_path) == {}
