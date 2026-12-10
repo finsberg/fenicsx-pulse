@@ -61,8 +61,9 @@ def _run_in_subprocess(code: str, tmp_path) -> None:
     assert result.returncode == 0, result.stderr
 
 
-def _compare(first: str, second: str) -> str:
-    """Import both configs, parse a quantity with each and compare their registries."""
+def _compare(imports: tuple[str, str], other: str) -> str:
+    """Import both modules in order, parse a quantity in pulse's config and in `other`."""
+    first, second = imports
     return textwrap.dedent(
         f"""
         import sys
@@ -72,9 +73,10 @@ def _compare(first: str, second: str) -> str:
         from pydantic import TypeAdapter
 
         import pulse.cli.config as pc
+        import {other}
 
         a = TypeAdapter(pc.Time).validate_python("2 s")
-        b = TypeAdapter({second}.Time).validate_python("3 ms")
+        b = TypeAdapter({other}.Time).validate_python("3 ms")
         assert a._REGISTRY is b._REGISTRY, (a._REGISTRY, b._REGISTRY)
         assert (a + b).to("ms").magnitude == 2003.0
         """,
@@ -84,7 +86,7 @@ def _compare(first: str, second: str) -> str:
 @pytest.mark.parametrize("order", [("pulse.cli.config", "other"), ("other", "pulse.cli.config")])
 def test_configs_imported_in_either_order_share_a_registry(tmp_path, order):
     (tmp_path / "other.py").write_text(STAND_IN)
-    _run_in_subprocess(_compare(*order), tmp_path)
+    _run_in_subprocess(_compare(order, "other"), tmp_path)
 
 
 @pytest.mark.skipif(not have_beat, reason="beat is not importable")
@@ -94,4 +96,7 @@ def test_configs_imported_in_either_order_share_a_registry(tmp_path, order):
     reason="beat still has its own UnitRegistry until its track B4 lands",
 )
 def test_beat_and_pulse_configs_share_a_registry(tmp_path):
-    _run_in_subprocess(_compare("pulse.cli.config", "beat.cli.config"), tmp_path)
+    _run_in_subprocess(
+        _compare(("pulse.cli.config", "beat.cli.config"), "beat.cli.config"),
+        tmp_path,
+    )
