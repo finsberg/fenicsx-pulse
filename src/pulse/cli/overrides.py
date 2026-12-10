@@ -325,6 +325,10 @@ def physics_hash(conf: Config) -> str:
         data["geometry"].pop("folder", None)
     if conf.geometry.type == "file":
         data["geometry"] = _file_geometry_physics(conf.geometry, data["geometry"])
+    for dumped in data["material"].get("region", []):  # added after 0.13.2: keep old hashes
+        for key in ("markers", "scale"):
+            if dumped.get(key, 0) is None:
+                dumped.pop(key)
     if data["geometry"].get("ldrb", 0) is None:  # added after 0.11: keep old hashes
         data["geometry"].pop("ldrb")
     # `bcs.robin.normal` (added after 0.11) is dropped where the BC still does what it did

@@ -324,11 +324,40 @@ GeometryConfig = Annotated[
 
 
 class MaterialRegion(BaseModel):
-    """Per-cell-marker overrides: ``marker`` plus any parameter of the enclosing material."""
+    """Per-cell-marker overrides: ``marker`` or ``markers``, plus either any parameter of the
+    enclosing material or ``scale``."""
 
     model_config = ConfigDict(extra="allow")
 
-    marker: str = Field(description="Cell marker name, or an integer cell tag value (e.g. AHA)")
+    marker: str | None = Field(
+        default=None,
+        description="Cell marker name, or an integer cell tag value (e.g. AHA)",
+    )
+    markers: list[str] | None = Field(
+        default=None,
+        description="Several cell markers sharing these values (instead of marker)",
+    )
+    scale: float | None = Field(
+        default=None,
+        gt=0,
+        description="Multiplies every pressure-like parameter of the material on these cells",
+    )
+
+    @model_validator(mode="after")
+    def _check_markers_and_scale(self) -> "MaterialRegion":
+        if (self.marker is None) == (self.markers is None):
+            raise ValueError("material.region needs exactly one of marker and markers")
+        if self.markers is not None and not self.markers:
+            raise ValueError("material.region.markers must not be empty")
+        if self.scale is not None and self.values():
+            raise ValueError(
+                "material.region: scale cannot be combined with explicit values "
+                f"{sorted(self.values())}",
+            )
+        return self
+
+    def marker_list(self) -> list[str]:
+        return list(self.markers) if self.markers is not None else [str(self.marker)]
 
     def values(self) -> dict[str, Any]:
         return dict(self.model_extra or {})

@@ -258,3 +258,11 @@ def test_the_unit_of_a_file_is_not_hashed(tmp_path):
     assert physics_hash(_file_conf(tmp_path, path="a.h5", unit="cm")) == physics_hash(
         _file_conf(tmp_path, path="a.h5"),
     )
+
+
+def test_physics_hash_of_a_region_without_markers_or_scale_is_unchanged():
+    template = Path(__file__).parents[2] / "src/pulse/cli/templates/spatial_material/config.toml"
+    assert (
+        physics_hash(load_config(template, environ={}))
+        == "55dc0c713912e087a8f4163af71e636e8f059f4a45c48c5afd26028db9f6884c"
+    )

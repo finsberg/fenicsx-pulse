@@ -88,3 +88,25 @@ def test_bcs(box):
     V = dolfinx.fem.functionspace(box.mesh, ("Lagrange", 1, (3,)))
     assert len(bcs.dirichlet[0](V)) == 1
     assert len(bcs.dirichlet[1](V)) == 1
+
+
+def test_region_markers_and_scale_give_each_cell_the_scaled_values():
+    geo = build_geometry(BoxGeometry(nx=3, ny=1, nz=1))
+    mesh = geo.mesh
+    tdim = mesh.topology.dim
+    n_local = mesh.topology.index_map(tdim).size_local
+    cells = np.arange(n_local, dtype=np.int32)
+    x = dolfinx.mesh.compute_midpoints(mesh, tdim, cells)[:, 0]
+    values = np.where(x < 1 / 3, 1, np.where(x < 2 / 3, 2, 3)).astype(np.int32)
+    geo.cfun = dolfinx.mesh.meshtags(mesh, tdim, cells, values)
+    conf = HolzapfelOgdenMaterial(region=[{"markers": ["1", "2"], "scale": 3}])
+    base = build_material(HolzapfelOgdenMaterial(), geo)
+    material = build_material(conf, geo)
+    for name in HolzapfelOgdenMaterial.PRESSURE_FIELDS:
+        var = getattr(material, name)
+        assert isinstance(var.value, dolfinx.fem.Function)
+        arr = np.unique(var.value.x.array * var.factor)
+        b = float(getattr(base, name).to_base_units())
+        assert sorted(arr) == pytest.approx(sorted({b, 3 * b}))
+    for name in HolzapfelOgdenMaterial.FLOAT_FIELDS:
+        assert not isinstance(getattr(material, name).value, dolfinx.fem.Function)

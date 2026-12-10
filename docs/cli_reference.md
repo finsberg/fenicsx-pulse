@@ -268,11 +268,14 @@ Per-ventricle LDRB fibre angles in degrees (ldrb.dolfinx_ldrb's keywords).
 
 ### MaterialRegion
 
-Per-cell-marker overrides: ``marker`` plus any parameter of the enclosing material.
+Per-cell-marker overrides: ``marker`` or ``markers``, plus either any parameter of the
+    enclosing material or ``scale``.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `marker` | str | **required** | Cell marker name, or an integer cell tag value (e.g. AHA) |
+| `marker` | str (optional) | – | Cell marker name, or an integer cell tag value (e.g. AHA) |
+| `markers` | list[str] (optional) | – | Several cell markers sharing these values (instead of marker) |
+| `scale` | float (optional) | – | Multiplies every pressure-like parameter of the material on these cells |
 
 ## `[active]`
 
