@@ -117,6 +117,11 @@ StaticProblem / DynamicProblem(model, geometry, bcs, parameters)
   (`MechanicsSimulation` step API: `step` with adaptive halving, `save`, `checkpoint`,
   `restore`; `run()` loops over it), `postprocess.py`, `templates/` (one config per demo,
   shipped as package data; `pulse init --template`). Needs the `cli` extra.
+  `build_mechanics` (exported from `pulse.cli`) builds geometry, model, BCs, loads and problem into
+  a `MechanicsParts` and writes nothing; `build_simulation` is it plus `MechanicsSimulation`.
+  `[geometry] type = "file"` reads a cardiac-geometriesx file (optionally built from its recipe,
+  `run --no-prepare` refuses a stale one) and takes the file's unit. `pulse.units.ureg` is pint's
+  application registry, shared with beat.
   `overrides.py`, `log.py`, `_on_rank0`, the output-folder handling and the geometry cache are
   **copied from fenicsx-beat's `beat.cli`** with identical names — keep them in sync until they are
   extracted into a shared package (to be decided when simcardemsx gets its CLI). After changing
