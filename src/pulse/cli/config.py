@@ -340,7 +340,10 @@ class MaterialRegion(BaseModel):
     scale: float | None = Field(
         default=None,
         gt=0,
-        description="Multiplies every pressure-like parameter of the material on these cells",
+        description=(
+            "Multiplies every pressure-like parameter of the material on these cells; it scales "
+            "the material's base value, not a value set by another region"
+        ),
     )
 
     @model_validator(mode="after")

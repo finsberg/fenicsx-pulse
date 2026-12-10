@@ -275,7 +275,7 @@ Per-cell-marker overrides: ``marker`` or ``markers``, plus either any parameter 
 |---|---|---|---|
 | `marker` | str (optional) | – | Cell marker name, or an integer cell tag value (e.g. AHA) |
 | `markers` | list[str] (optional) | – | Several cell markers sharing these values (instead of marker) |
-| `scale` | float (optional) | – | Multiplies every pressure-like parameter of the material on these cells |
+| `scale` | float (optional) | – | Multiplies every pressure-like parameter of the material on these cells; it scales the material's base value, not a value set by another region |
 
 ## `[active]`
 

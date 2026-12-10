@@ -102,11 +102,25 @@ def test_region_markers_and_scale_give_each_cell_the_scaled_values():
     conf = HolzapfelOgdenMaterial(region=[{"markers": ["1", "2"], "scale": 3}])
     base = build_material(HolzapfelOgdenMaterial(), geo)
     material = build_material(conf, geo)
+    dg0 = dolfinx.fem.functionspace(mesh, ("DG", 0))
     for name in HolzapfelOgdenMaterial.PRESSURE_FIELDS:
         var = getattr(material, name)
         assert isinstance(var.value, dolfinx.fem.Function)
-        arr = np.unique(var.value.x.array * var.factor)
         b = float(getattr(base, name).to_base_units())
-        assert sorted(arr) == pytest.approx(sorted({b, 3 * b}))
+        per_cell = dolfinx.fem.Function(dg0)
+        per_cell.interpolate(var.value)
+        expected = np.where(np.isin(values, [1, 2]), 3 * b, b)
+        assert per_cell.x.array[:n_local] * var.factor == pytest.approx(expected)
     for name in HolzapfelOgdenMaterial.FLOAT_FIELDS:
         assert not isinstance(getattr(material, name).value, dolfinx.fem.Function)
+
+
+def test_region_marker_matching_no_cells_is_named():
+    geo = build_geometry(BoxGeometry(nx=2, ny=1, nz=1))
+    tdim = geo.mesh.topology.dim
+    n_local = geo.mesh.topology.index_map(tdim).size_local
+    cells = np.arange(n_local, dtype=np.int32)
+    geo.cfun = dolfinx.mesh.meshtags(geo.mesh, tdim, cells, np.ones(n_local, dtype=np.int32))
+    conf = HolzapfelOgdenMaterial(region=[{"markers": ["1", "9"], "scale": 2}])
+    with pytest.raises(ConfigError, match="'9'"):
+        build_material(conf, geo)
