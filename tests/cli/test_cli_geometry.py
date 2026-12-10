@@ -470,6 +470,24 @@ def test_geometry_command_prepares_and_post_does_not_build(tmp_path):
     assert conf.geometry.path.exists()
 
 
+CYCLE_CAVITY = {
+    "marker": "ENDO",
+    "period": "0.8 s",
+    "t_zero": "50 ms",
+    "t_end_diastole": "120 ms",
+    "preload_pressure": "500 Pa",
+    "p_end_diastole": "1000 Pa",
+    "p_fill": "500 Pa",
+    "filling_rate": "0.046 mL/ms",
+    "windkessel": {
+        "p_init": "9 kPa",
+        "compliance": "1.5 mL/mmHg",
+        "resistance": "1.1 mmHg*s/mL",
+        "characteristic_impedance": "0.03 mmHg*s/mL",
+    },
+}
+
+
 def _file_cfg(tmp_path, comm, unit="m", **sections):
     from cli_helpers import write_cfg
 
@@ -528,23 +546,7 @@ def test_coupled_circulation_needs_the_files_unit_to_be_metres(tmp_path):
 
     comm = MPI.COMM_WORLD
     tmp_path = comm.bcast(tmp_path, root=0)
-    cavity = {
-        "marker": "ENDO",
-        "period": "0.8 s",
-        "t_zero": "50 ms",
-        "t_end_diastole": "120 ms",
-        "preload_pressure": "500 Pa",
-        "p_end_diastole": "1000 Pa",
-        "p_fill": "500 Pa",
-        "filling_rate": "0.046 mL/ms",
-        "windkessel": {
-            "p_init": "9 kPa",
-            "compliance": "1.5 mL/mmHg",
-            "resistance": "1.1 mmHg*s/mL",
-            "characteristic_impedance": "0.03 mmHg*s/mL",
-        },
-    }
-    circulation = {"type": "cycle", "cavity": [cavity]}
+    circulation = {"type": "cycle", "cavity": [CYCLE_CAVITY]}
     # a metre file, no unit in the config: accepted by the config, and by the unit check (the
     # slab has no ENDO marker, so the marker check after it is what refuses)
     m = tmp_path / "m"
@@ -561,3 +563,50 @@ def test_coupled_circulation_needs_the_files_unit_to_be_metres(tmp_path):
     geo = build_geometry(conf.geometry, comm)
     with pytest.raises(ConfigError, match=r"metres.*'mm'"):
         check_config_markers(conf, geo)
+
+
+def test_a_file_with_another_unit_in_the_config_validates_with_a_circulation(tmp_path):
+    """The file is the truth for its unit: `unit = "cm"` against a metre file only warns."""
+    from cli_helpers import write_cfg
+
+    from pulse.cli.runner import check_config_markers
+
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    if comm.rank == 0:
+        write_recipe(tmp_path)
+    comm.barrier()
+    geometry = {"type": "file", "path": "slab.h5", "recipe": "slab.toml", "unit": "cm"}
+    circulation = {"type": "cycle", "cavity": [CYCLE_CAVITY]}
+    conf = load_config(write_cfg(tmp_path, geometry=geometry, circulation=circulation), environ={})
+    with pytest.warns(UserWarning, match="'cm'"):
+        geo = build_geometry(conf.geometry, comm)
+    # the metre file passes the runtime unit check; the slab has no ENDO, which refuses next
+    with pytest.raises(ConfigError, match="ENDO"):
+        check_config_markers(conf, geo)
+
+
+def test_the_refusal_texts_are_neutral_for_every_command(tmp_path):
+    from pulse.cli.config import FileGeometry
+
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    if comm.rank == 0:
+        write_recipe(tmp_path)
+    comm.barrier()
+    with pytest.raises(ConfigError, match=r"this command builds nothing") as e:
+        build_geometry(file_conf(tmp_path), comm, prepare=False)
+    assert "--no-prepare" not in str(e.value)
+    with pytest.raises(ConfigError, match=r"make the file, or set `recipe` and run") as e:
+        build_geometry(FileGeometry(path=tmp_path / "none.h5"), comm)
+
+
+def test_an_injected_geometry_without_a_unit_is_refused(tmp_path):
+    from types import SimpleNamespace
+
+    from pulse.cli.geometry import mesh_unit
+
+    conf = SimpleNamespace(geometry=SimpleNamespace(unit=None))
+    with pytest.raises(ConfigError, match="must carry its unit"):
+        mesh_unit(conf, SimpleNamespace(unit=None))
+    assert mesh_unit(conf, SimpleNamespace(unit="m")) == "m"

@@ -90,3 +90,19 @@ def test_unit_cube_template_runs(tmp_path):
     assert main(["init", str(cfg), "--template", "unit_cube"]) == EXIT_OK
     assert main(["run", str(cfg)]) == EXIT_OK
     assert pulse.cli is not None
+
+
+def test_the_runner_exports_are_importable_and_pulse_cli_stays_lazy():
+    import subprocess
+    import sys
+
+    from pulse.cli import MechanicsParts, build_mechanics, build_simulation  # noqa: F401
+
+    code = (
+        "import sys, pulse.cli;"
+        "assert 'pulse.cli.runner' not in sys.modules;"
+        "assert 'pulse.cli.config' not in sys.modules;"
+        "from pulse.cli import build_mechanics, MechanicsParts, build_simulation;"
+        "assert 'pulse.cli.runner' in sys.modules"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)

@@ -198,3 +198,15 @@ def test_scale_with_explicit_values_is_refused(tmp_path):
     region = {"marker": "1", "scale": 2, "a": "1 kPa"}
     with pytest.raises(ValidationError, match="scale"):
         _config(tmp_path, material={"type": "holzapfel_ogden", "region": [region]})
+
+
+def test_the_reference_renders_class_docs_as_prose_and_hides_unused_fields():
+    from pulse.cli.config_reference import render_reference
+
+    text = render_reference()
+    assert not [
+        line for line in text.splitlines() if line.startswith("    ") and not line.startswith("|")
+    ]
+    section = text.split("### FileGeometry")[1].split("###")[0]
+    assert "| `path` |" in section
+    assert "| `folder` |" not in section

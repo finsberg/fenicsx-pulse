@@ -271,6 +271,8 @@ def plot_columns(
     ``columns["t"]`` is in seconds and the others are pulse's SI names (see
     :func:`column_groups`).
     """
+    post = Path(post)
+    post.mkdir(parents=True, exist_ok=True)
     import matplotlib
 
     matplotlib.use("Agg")

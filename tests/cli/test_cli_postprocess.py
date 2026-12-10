@@ -129,3 +129,18 @@ def test_plot_columns_draws_what_it_has(tmp_path):
     assert {p.name for p in tmp_path.iterdir()} == {"loads.png"}
     (tmp_path / "loads.csv").write_text("t,activation\n")
     assert read_loads(tmp_path) == {}
+
+
+@pytest.mark.skip_in_parallel
+def test_plot_columns_creates_the_folder(tmp_path):
+    import numpy as np
+
+    pytest.importorskip("matplotlib")
+    post = tmp_path / "not" / "yet" / "post"
+    written = plot_columns(
+        {"t": np.linspace(0, 1, 5), "activation": np.arange(5.0)},
+        post,
+        ["activation"],
+    )
+    assert [p.name for p in written] == ["loads.png"]
+    assert (post / "loads.png").is_file()

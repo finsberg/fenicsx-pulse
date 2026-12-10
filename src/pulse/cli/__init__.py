@@ -9,11 +9,14 @@ import logging
 import shutil
 import sys
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import TYPE_CHECKING, Optional, Sequence
 
 from mpi4py import MPI
 
 from .log import setup_logging
+
+if TYPE_CHECKING:  # for mypy only: these load lazily (see __getattr__)
+    from .runner import MechanicsParts, build_mechanics, build_simulation
 
 logger = logging.getLogger(__name__)
 

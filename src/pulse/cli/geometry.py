@@ -66,7 +66,13 @@ def mesh_unit(conf: Any, geo: CLIGeometry) -> str:
 
     ``conf`` is the whole :class:`Config`.
     """
-    return geo.unit or conf.geometry.unit
+    unit = geo.unit or conf.geometry.unit
+    if unit is None:
+        raise ConfigError(
+            "the geometry has no length unit: a geometry file carries its own, so an injected "
+            "CLIGeometry must carry its unit (or [geometry] must set one)",
+        )
+    return unit
 
 
 def get_marker(geo: CLIGeometry, name: str) -> tuple[int, int]:
@@ -356,7 +362,7 @@ def _prepare_file(conf: FileGeometry, comm: MPI.Intracomm, prepare: bool) -> Pat
         if not comm.bcast(path.is_file() if comm.rank == 0 else None, root=0):
             raise ConfigError(
                 f"Geometry file {path} does not exist, and [geometry] sets no recipe to build "
-                "it from: set `recipe`, or make the file, and run `pulse geometry`",
+                "it from: make the file, or set `recipe` and run `pulse geometry`",
             )
         return path
     try:
@@ -368,8 +374,8 @@ def _prepare_file(conf: FileGeometry, comm: MPI.Intracomm, prepare: bool) -> Pat
         return path
     if not prepare:
         raise ConfigError(
-            f"Geometry file {path} is missing or out of date with its recipe {conf.recipe} "
-            "(--no-prepare builds nothing): run `pulse geometry` to build it",
+            f"Geometry file {path} is missing or out of date with its recipe {conf.recipe}"
+            "; this command builds nothing: run `pulse geometry` to build it",
         )
     logger.info(f"Building {path} from {conf.recipe}")
     try:

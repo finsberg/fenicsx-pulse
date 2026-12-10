@@ -10,6 +10,7 @@ differs between platforms, and a naive ``str()`` of an ``Annotated[...]`` type e
 order that isn't already fixed by the model definitions.
 """
 
+import inspect
 import types
 import typing
 from pathlib import Path
@@ -177,6 +178,10 @@ def _default(field: FieldInfo) -> str:
     return f"`{_format_value(value)}`"
 
 
+# Inherited fields that a model does not use, so its reference does not list them
+HIDDEN_FIELDS: dict[str, tuple[str, ...]] = {"FileGeometry": ("folder",)}
+
+
 def render_reference() -> str:
     lines = [
         "# CLI configuration reference",
@@ -192,9 +197,11 @@ def render_reference() -> str:
             tag = f" (`{type_field.default}`)" if type_field is not None else ""
             lines += [f"### {model.__name__}{tag}", ""]
             if model.__doc__:
-                lines += [typing.cast(str, model.__doc__).strip(), ""]
+                lines += [inspect.cleandoc(typing.cast(str, model.__doc__)), ""]
             lines += ["| Field | Type | Default | Description |", "|---|---|---|---|"]
             for name, field in model.model_fields.items():
+                if name in HIDDEN_FIELDS.get(model.__name__, ()):
+                    continue
                 lines.append(
                     f"| `{name}` | {_type_name(field.annotation)} | {_default(field)} | "
                     f"{field.description or ''} |",

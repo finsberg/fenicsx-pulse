@@ -1095,10 +1095,9 @@ class Config(_Base):
                     )
         circulation = self.circulation
         coupled = coupled_markers(circulation)
-        # A file geometry without a unit takes the file's, checked once it is read
-        # (runner.check_config_markers).
-        unit_unknown = self.geometry.type == "file" and self.geometry.unit is None
-        if coupled and not unit_unknown and self.geometry.unit != "m":
+        # A file geometry's unit is the file's: a different one in the config only warns, and
+        # the unit check runs once the file is read (runner.check_config_markers).
+        if coupled and self.geometry.type != "file" and self.geometry.unit != "m":
             raise ValueError(
                 f"circulation.type = {circulation.type!r} needs geometry.unit = 'm' (cavity "
                 f"volumes and pressures are SI), got {self.geometry.unit!r}",
