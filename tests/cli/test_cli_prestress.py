@@ -224,3 +224,57 @@ def test_start_without_fresh_refuses_to_skip_reinflation(tmp_path, lv_folder):
     sim = build_simulation(conf)  # fresh=False: built as for a restart, not re-inflated
     with pytest.raises(ConfigError, match=r"fresh=True"):
         sim.start()
+
+
+def _cycle_conf(tmp_path, geometry=None, region=None):
+    """The complete_cycle template, with its geometry and/or a material region swapped."""
+    import toml
+
+    from pulse.cli import TEMPLATES_DIR
+
+    d = toml.load(TEMPLATES_DIR / "complete_cycle" / "config.toml")
+    if geometry is not None:
+        d["geometry"] = geometry
+    if region is not None:
+        d["material"]["region"] = [region]
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(toml.dumps(d))
+    return load_config(cfg, environ={})
+
+
+def test_prestress_hash_of_a_region_is_what_it_was_before_markers_and_scale(tmp_path):
+    # computed at 569e1c9 (v0.13.2), before regions had `markers` and `scale`
+    conf = _cycle_conf(tmp_path, region={"marker": "1", "a": "2 kPa"})
+    assert prestress_hash(conf) == (
+        "734a375ab6729f65518d43bfd3d0154a05857cc33e8799a25db22edb7b335d27"
+    )
+    # a region that does use them is other physics
+    other = _cycle_conf(tmp_path, region={"markers": ["1"], "scale": 2})
+    assert prestress_hash(other) != prestress_hash(conf)
+
+
+def test_prestress_hash_follows_the_geometry_file_not_its_path(tmp_path):
+    import shutil
+
+    a = tmp_path / "a"
+    b = tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    (a / "g.h5").write_bytes(b"one")
+    geometry = {"type": "file", "path": "g.h5"}
+    first = prestress_hash(_cycle_conf(a, geometry))
+    (a / "g.h5").write_bytes(b"two")  # a rebuilt file at the same path
+    assert prestress_hash(_cycle_conf(a, geometry)) != first
+    # the same content in another folder is the same unloaded configuration
+    shutil.copy(a / "g.h5", b / "g.h5")
+    assert prestress_hash(_cycle_conf(b, geometry)) == prestress_hash(_cycle_conf(a, geometry))
+
+
+def test_prestress_hash_follows_the_geometry_recipe(tmp_path):
+    from test_cli_geometry import write_recipe
+
+    write_recipe(tmp_path)
+    geometry = {"type": "file", "path": "slab.h5", "recipe": "slab.toml"}
+    first = prestress_hash(_cycle_conf(tmp_path, geometry))
+    write_recipe(tmp_path, dx=0.00025)
+    assert prestress_hash(_cycle_conf(tmp_path, geometry)) != first

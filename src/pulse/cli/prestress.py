@@ -34,6 +34,7 @@ from .bcs import _dirichlet, build_bcs
 from .config import Config, ConfigError, DirichletConfig
 from .geometry import CLIGeometry, mesh_unit
 from .model import build_compressibility, build_material
+from .overrides import _file_geometry_physics, drop_unset_region_keys
 
 logger = logging.getLogger(__name__)
 
@@ -65,9 +66,13 @@ def prestress_hash(conf: Config) -> str:
     geometry = conf.geometry.model_dump(mode="json")
     if geometry.get("type") != "folder":
         geometry.pop("folder", None)
+    if conf.geometry.type == "file":  # the file's content or resolved recipe, not its path
+        geometry = _file_geometry_physics(conf.geometry, geometry)
+    dumped = conf.model_dump(mode="json", include={"material", "compressibility", "bcs"})
+    drop_unset_region_keys(dumped["material"])
     data = {
         "geometry": geometry,
-        **conf.model_dump(mode="json", include={"material", "compressibility", "bcs"}),
+        **dumped,
         "targets": prestress_targets(conf),
         "ramp_steps": conf.prestress.ramp_steps,
         "spaces": [conf.problem.u_space, conf.problem.p_space],

@@ -298,6 +298,17 @@ def _file_geometry_physics(geometry: Any, dumped: dict[str, Any]) -> dict[str, A
     return dumped
 
 
+def drop_unset_region_keys(material: dict[str, Any]) -> None:
+    """Drop the region keys added after 0.13.2 while they are unset, so old hashes hold.
+
+    Shared by `physics_hash` and the prestress hash. Edits the dumped material in place.
+    """
+    for dumped in material.get("region", []):
+        for key in ("markers", "scale"):
+            if dumped.get(key, 0) is None:
+                dumped.pop(key)
+
+
 def physics_hash(conf: Config) -> str:
     """Hash of everything that must not change across a restart (or between run and post).
 
@@ -325,10 +336,7 @@ def physics_hash(conf: Config) -> str:
         data["geometry"].pop("folder", None)
     if conf.geometry.type == "file":
         data["geometry"] = _file_geometry_physics(conf.geometry, data["geometry"])
-    for dumped in data["material"].get("region", []):  # added after 0.13.2: keep old hashes
-        for key in ("markers", "scale"):
-            if dumped.get(key, 0) is None:
-                dumped.pop(key)
+    drop_unset_region_keys(data["material"])
     if data["geometry"].get("ldrb", 0) is None:  # added after 0.11: keep old hashes
         data["geometry"].pop("ldrb")
     # `bcs.robin.normal` (added after 0.11) is dropped where the BC still does what it did
