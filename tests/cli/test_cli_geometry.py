@@ -470,31 +470,94 @@ def test_geometry_command_prepares_and_post_does_not_build(tmp_path):
     assert conf.geometry.path.exists()
 
 
-def test_post_does_not_build(tmp_path, monkeypatch):
+def _file_cfg(tmp_path, comm, unit="m", **sections):
     from cli_helpers import write_cfg
 
-    import pulse.cli.postprocess as post
+    if comm.rank == 0:
+        write_recipe(tmp_path, unit=unit)
+    comm.barrier()
+    geometry = {"type": "file", "path": "slab.h5", "recipe": "slab.toml"}
+    return write_cfg(tmp_path, geometry=geometry, output={"folder": "out"}, **sections)
+
+
+def test_post_does_not_build(tmp_path):
+    """The real run_post path: results exist, the file is missing, nothing is built."""
+    import json
+
+    from pulse.cli.overrides import physics_hash
+    from pulse.cli.postprocess import run_post
 
     comm = MPI.COMM_WORLD
     tmp_path = comm.bcast(tmp_path, root=0)
+    cfg = _file_cfg(tmp_path, comm)
+    conf = load_config(cfg, environ={})
     if comm.rank == 0:
-        write_recipe(tmp_path)
-    comm.barrier()
-    geometry = {"type": "file", "path": "slab.h5", "recipe": "slab.toml"}
-    conf = load_config(write_cfg(tmp_path, geometry=geometry), environ={})
-    seen = {}
-
-    def fake_build(conf_, comm_, **kwargs):
-        seen.update(kwargs)
-        raise ConfigError("stop")
-
-    monkeypatch.setattr(post, "_check_matches_run", lambda *a: None)
-    monkeypatch.setattr(post, "build_simulation", fake_build)
-    if comm.rank == 0:
-        (conf.output.folder).mkdir(parents=True, exist_ok=True)
+        conf.output.folder.mkdir(parents=True, exist_ok=True)
         (conf.output.folder / "results.h5").touch()
+        meta = {"mechanics": {"physics_hash": physics_hash(conf), "t": 0.0}}
+        (conf.output.folder / "restart.json").write_text(json.dumps(meta))
     comm.barrier()
-    with pytest.raises(ConfigError, match="stop"):
-        post.run_post(conf, comm)
-    assert seen == {"prepare": False}
+    with pytest.raises(ConfigError, match=r"slab\.h5.*slab\.toml.*pulse geometry"):
+        run_post(conf, comm)
     assert not conf.geometry.path.exists()
+
+
+def test_the_physics_check_with_a_recipe_runs_on_rank_0_alone(tmp_path):
+    """decide_output and _check_matches_run hash on rank 0 only: that must not wait for the
+    other ranks (under two ranks it hung while the recipe was resolved collectively)."""
+    import json
+
+    from pulse.cli.overrides import physics_hash
+    from pulse.cli.postprocess import _check_matches_run
+    from pulse.cli.runner import decide_output
+
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    conf = load_config(_file_cfg(tmp_path, comm), environ={})
+    if comm.rank == 0:
+        conf.output.folder.mkdir(parents=True, exist_ok=True)
+        meta = {"mechanics": {"physics_hash": physics_hash(conf), "t": 0.0}}
+        (conf.output.folder / "restart.json").write_text(json.dumps(meta))
+    comm.barrier()
+    assert decide_output(conf, restart=True, overwrite=False, comm=comm) == "restart"
+    _check_matches_run(conf, comm)
+
+
+def test_coupled_circulation_needs_the_files_unit_to_be_metres(tmp_path):
+    from pulse.cli.runner import check_config_markers
+
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    cavity = {
+        "marker": "ENDO",
+        "period": "0.8 s",
+        "t_zero": "50 ms",
+        "t_end_diastole": "120 ms",
+        "preload_pressure": "500 Pa",
+        "p_end_diastole": "1000 Pa",
+        "p_fill": "500 Pa",
+        "filling_rate": "0.046 mL/ms",
+        "windkessel": {
+            "p_init": "9 kPa",
+            "compliance": "1.5 mL/mmHg",
+            "resistance": "1.1 mmHg*s/mL",
+            "characteristic_impedance": "0.03 mmHg*s/mL",
+        },
+    }
+    circulation = {"type": "cycle", "cavity": [cavity]}
+    # a metre file, no unit in the config: accepted by the config, and by the unit check (the
+    # slab has no ENDO marker, so the marker check after it is what refuses)
+    m = tmp_path / "m"
+    mm = tmp_path / "mm"
+    for folder in (m, mm):
+        if comm.rank == 0:
+            folder.mkdir()
+    comm.barrier()
+    conf = load_config(_file_cfg(m, comm, circulation=circulation), environ={})
+    geo = build_geometry(conf.geometry, comm)
+    with pytest.raises(ConfigError, match="ENDO"):
+        check_config_markers(conf, geo)
+    conf = load_config(_file_cfg(mm, comm, unit="mm", circulation=circulation), environ={})
+    geo = build_geometry(conf.geometry, comm)
+    with pytest.raises(ConfigError, match=r"metres.*'mm'"):
+        check_config_markers(conf, geo)

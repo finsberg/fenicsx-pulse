@@ -297,6 +297,12 @@ def check_config_markers(conf: Config, geo: CLIGeometry) -> None:
     Load and boundary-condition markers must exist and be facet markers (dim = tdim - 1);
     ``postprocess.vertex_tags`` must name vertex markers (dim 0). Run before anything is wiped.
     """
+    unit = mesh_unit(conf, geo)
+    if coupled_markers(conf.circulation) and unit != "m":
+        raise ConfigError(
+            f"circulation.type = {conf.circulation.type!r} needs a mesh in metres (cavity "
+            f"volumes and pressures are SI), but the geometry's unit is {unit!r}",
+        )
     facet_dim = geo.mesh.topology.dim - 1
     for what, names in required_markers(conf).items():
         check_markers(geo, names, what)
@@ -318,14 +324,14 @@ def check_config_markers(conf: Config, geo: CLIGeometry) -> None:
             )
 
 
-def problem_parameters(conf: Config, geo: CLIGeometry | None = None) -> dict[str, Any]:
+def problem_parameters(conf: Config, geo: CLIGeometry) -> dict[str, Any]:
     """The StaticProblem parameters that the config sections ``[problem]`` etc. set."""
     defaults = pulse.StaticProblem.default_parameters()
     return {
         "u_space": conf.problem.u_space,
         "p_space": conf.problem.p_space,
         "rigid_body_constraint": conf.problem.rigid_body_constraint,
-        "mesh_unit": conf.geometry.unit if geo is None else mesh_unit(conf, geo),
+        "mesh_unit": mesh_unit(conf, geo),
         "base_bc": pulse.BaseBC(conf.bcs.base_bc),
         "base_marker": conf.bcs.base_marker,
         "petsc_options": {**defaults["petsc_options"], **conf.solver.petsc_options},

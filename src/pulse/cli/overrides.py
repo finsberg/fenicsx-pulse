@@ -278,7 +278,7 @@ def _file_geometry_physics(geometry: Any, dumped: dict[str, Any]) -> dict[str, A
     Neither the paths nor the unit (the file's own) are: with a recipe the file is what the
     recipe, and the files it reads, make (cardiac-geometriesx records both in the built file,
     and `resolve` gives them without building it), without one it is the file's contents.
-    Collective over COMM_WORLD (the recipe is read on rank 0).
+    Not collective (the recipe is read on this rank), so it can be taken on rank 0 alone.
     """
     from mpi4py import MPI
 
@@ -290,7 +290,7 @@ def _file_geometry_physics(geometry: Any, dumped: dict[str, Any]) -> dict[str, A
     from cardiac_geometries import recipe
 
     try:
-        resolved = recipe.resolve(geometry.recipe, MPI.COMM_WORLD)
+        resolved = recipe.resolve(geometry.recipe, MPI.COMM_SELF)
     except (ValueError, FileNotFoundError) as e:
         raise ConfigError(f"geometry.recipe {geometry.recipe}: {e}") from e
     dumped["recipe"] = resolved.recipe
