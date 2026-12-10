@@ -5,7 +5,7 @@ import dolfinx
 import numpy as np
 import pint
 
-ureg: pint.UnitRegistry = pint.UnitRegistry()
+ureg: pint.UnitRegistry = pint.get_application_registry()
 T = TypeVar("T", bound=float | dolfinx.fem.Function | dolfinx.fem.Constant)
 
 
