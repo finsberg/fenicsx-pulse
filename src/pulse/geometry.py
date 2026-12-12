@@ -308,7 +308,7 @@ class HeartGeometry(Geometry):
         u: dolfinx.fem.Function | None = None,
         dtype=np.float64,
     ) -> npt.NDArray[np.float64]:
-        """Return the normal of the base
+        """Return the centre of the base, the same on every process
 
         Parameters
         ----------
@@ -320,14 +320,12 @@ class HeartGeometry(Geometry):
         Returns
         -------
         npt.NDArray[np.float64]
-            Normal of the base
+            Centre of the base
         """
         forms = self.base_center_form(base=base, u=u)
-        base_area = self.surface_area(base)
-        return np.array(
-            [dolfinx.fem.assemble_scalar(bi) / base_area for bi in forms],
-            dtype=dtype,
-        )
+        local = np.array([dolfinx.fem.assemble_scalar(bi) for bi in forms]).real
+        moment = self.mesh.comm.allreduce(local, op=MPI.SUM)
+        return np.asarray(moment / self.surface_area(base), dtype=dtype)
 
     def _opening(
         self,
@@ -447,7 +445,8 @@ class HeartGeometry(Geometry):
         u: dolfinx.fem.Function | None = None,
     ) -> float:
         """Return the volume of the cavity for a given marker, closed by a flat lid over its
-        opening; see :meth:`volume_form`.
+        opening; see :meth:`volume_form`. It is summed over the processes, so every process
+        gets the whole volume.
 
         Parameters
         ----------
@@ -459,7 +458,7 @@ class HeartGeometry(Geometry):
         Returns
         -------
         float
-            Volume of the cavity
+            Volume of the cavity, the same on every process
 
         Raises
         ------
@@ -469,7 +468,8 @@ class HeartGeometry(Geometry):
 
         marker_id = self.get_marker_ids(marker)
         form = self.volume_form(u=u, marker=marker)
-        return dolfinx.fem.assemble_scalar(dolfinx.fem.form(form * self.ds(marker_id))).real
+        local = dolfinx.fem.assemble_scalar(dolfinx.fem.form(form * self.ds(marker_id))).real
+        return self.mesh.comm.allreduce(local, op=MPI.SUM)
 
     def get_marker_ids(
         self,

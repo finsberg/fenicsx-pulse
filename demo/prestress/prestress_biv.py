@@ -288,7 +288,7 @@ io4dolfinx.read_function(
 
 x_target = geometry.mesh.geometry.x.copy()
 target_volume = {
-    m: comm.allreduce(geometry.volume(m), op=MPI.SUM) for m in ("LV_ENDO", "RV_ENDO")
+    m: geometry.volume(m) for m in ("LV_ENDO", "RV_ENDO")
 }
 
 # Pull the fiber fields back, on the target mesh
@@ -403,7 +403,7 @@ print(
     _,
 ) = setup_problem(geometry, f0, s0)
 unloaded_volume = {
-    m: comm.allreduce(geometry.volume(m), op=MPI.SUM) for m in ("LV_ENDO", "RV_ENDO")
+    m: geometry.volume(m) for m in ("LV_ENDO", "RV_ENDO")
 }
 cavity_volume = {
     m: dolfinx.fem.Constant(geometry.mesh, dolfinx.default_scalar_type(unloaded_volume[m]))

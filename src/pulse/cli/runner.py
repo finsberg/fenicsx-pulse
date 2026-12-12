@@ -426,8 +426,8 @@ class MechanicsSimulation:
         factor = mesh_factor(self.conf.geometry.unit) ** 3
         out = {}
         for marker in self.cavity_markers():
-            local = self.geo.geometry.volume(marker, u=self.problem.u)
-            out[f"volume_{marker}"] = self.comm.allreduce(local, op=MPI.SUM) * factor
+            volume = self.geo.geometry.volume(marker, u=self.problem.u)
+            out[f"volume_{marker}"] = volume * factor
         return out
 
     def record(self, t: float) -> dict[str, float]:

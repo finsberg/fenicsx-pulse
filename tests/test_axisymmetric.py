@@ -45,7 +45,7 @@ def assemble(form) -> float:
 
 def volume(geo, marker, u=None) -> float:
     # HeartGeometry.volume returns this process's part
-    return MPI.COMM_WORLD.allreduce(geo.volume(marker, u), op=MPI.SUM)
+    return geo.volume(marker, u)
 
 
 def displacement(geo, expr) -> dolfinx.fem.Function:

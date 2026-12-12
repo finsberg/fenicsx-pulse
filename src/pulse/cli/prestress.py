@@ -79,9 +79,8 @@ def prestress_hash(conf: Config) -> str:
 
 
 def cavity_volume(conf: Config, geo: CLIGeometry, marker: str, u: Any = None) -> float:
-    """Volume (m^3) of the cavity bounded by ``marker``, summed over ranks."""
-    local = geo.geometry.volume(marker, u=u)
-    return geo.mesh.comm.allreduce(local, op=MPI.SUM) * mesh_factor(conf.geometry.unit) ** 3
+    """Volume (m^3) of the cavity bounded by ``marker``."""
+    return geo.geometry.volume(marker, u=u) * mesh_factor(conf.geometry.unit) ** 3
 
 
 def _displacement_space(conf: Config, geo: CLIGeometry) -> Any:

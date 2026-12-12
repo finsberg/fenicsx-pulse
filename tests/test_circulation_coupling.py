@@ -332,7 +332,6 @@ def test_monolithic_step_converges_and_holds_the_constraint(problem):
     fine for a convergence check and is not how a real run should be
     initialized.
     """
-    comm = problem.geometry.mesh.comm
     names = list(problem.circulation.state_names)
     i_V_LV = names.index("V_LV")
 
@@ -342,7 +341,7 @@ def test_monolithic_step_converges_and_holds_the_constraint(problem):
     problem.cavity_pressures_old[0].x.array[:] = 0.0
 
     y = np.asarray(problem.circulation.initial_states, dtype=float)
-    reference_volume = comm.allreduce(problem.geometry.volume("ENDO"), op=MPI.SUM)
+    reference_volume = problem.geometry.volume("ENDO")
     y[i_V_LV] = reference_volume / mL
     for state, value in zip(problem.circulation_states, y):
         state.x.array[:] = value
@@ -362,7 +361,7 @@ def test_monolithic_step_converges_and_holds_the_constraint(problem):
 
         assert problem.solve(), f"monolithic solve failed at step {step}"
 
-        volume = comm.allreduce(problem.geometry.volume("ENDO", u=problem.u), op=MPI.SUM)
+        volume = problem.geometry.volume("ENDO", u=problem.u)
         V_LV = float(problem.circulation_states[i_V_LV].x.array[0]) * mL
         assert abs(volume - V_LV) / V_LV < 1e-8, (
             f"step {step}: cavity volume {volume:.6e} m^3 does not match "
@@ -469,7 +468,6 @@ def test_dynamic_problem_assembles_its_circuit_rows(dynamic_problem, numpy_refer
 def test_dynamic_coupled_step_holds_the_constraint(dynamic_problem):
     """A few coupled dynamic steps must solve and keep cavity and chamber equal."""
     problem = dynamic_problem
-    comm = problem.geometry.mesh.comm
     names = list(problem.circulation.state_names)
     i_V_LV = names.index("V_LV")
 
@@ -481,7 +479,7 @@ def test_dynamic_coupled_step_holds_the_constraint(dynamic_problem):
     problem.cavity_pressures_old[0].x.array[:] = 0.0
 
     y = np.asarray(problem.circulation.initial_states, dtype=float)
-    y[i_V_LV] = comm.allreduce(problem.geometry.volume("ENDO"), op=MPI.SUM) / mL
+    y[i_V_LV] = problem.geometry.volume("ENDO") / mL
     for state, value in zip(problem.circulation_states, y):
         state.x.array[:] = value
     for state, value in zip(problem.circulation_states_old, y):
@@ -495,7 +493,7 @@ def test_dynamic_coupled_step_holds_the_constraint(dynamic_problem):
         problem.circulation_missing["beat_phase"].value = t % 0.8
         assert problem.solve(), f"dynamic monolithic solve failed at step {step}"
 
-        volume = comm.allreduce(problem.geometry.volume("ENDO", u=problem.u), op=MPI.SUM)
+        volume = problem.geometry.volume("ENDO", u=problem.u)
         V_LV = float(problem.circulation_states[i_V_LV].x.array[0]) * mL
         assert abs(volume - V_LV) / V_LV < 1e-8
 

@@ -139,7 +139,7 @@ class _StubCirculation:
 
 
 def _volume(problem, geometry):
-    return geometry.mesh.comm.allreduce(geometry.volume("ENDO", u=problem.u), op=MPI.SUM)
+    return geometry.volume("ENDO", u=problem.u)
 
 
 def _pressure(problem):
@@ -152,7 +152,7 @@ def _relative_difference(a, b):
 
 def test_volume_mode_matches_prescribed_volume(mesh, geometry, dirichlet_bc):
     """Volume mode is the prescribed-volume constraint, scaled to mL."""
-    target = 1.05 * mesh.comm.allreduce(geometry.volume("ENDO"), op=MPI.SUM)
+    target = 1.05 * geometry.volume("ENDO")
 
     volume = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(target))
     reference = _problem(geometry, dirichlet_bc, [Cavity("ENDO", volume=volume)])
@@ -175,7 +175,7 @@ def test_prescribed_volume_follows_a_sub_milliliter_step(mesh, geometry, dirichl
     0.5 mL step starts Newton below its absolute tolerance, and the solve
     returns without moving the wall.
     """
-    target = 1.05 * mesh.comm.allreduce(geometry.volume("ENDO"), op=MPI.SUM)
+    target = 1.05 * geometry.volume("ENDO")
     volume = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(target))
     problem = _problem(geometry, dirichlet_bc, [Cavity("ENDO", volume=volume)])
     assert problem.solve()
