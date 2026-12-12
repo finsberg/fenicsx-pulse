@@ -1,16 +1,17 @@
-# Transcribes demo/time_dependent/time_dependent_bestel_biv.py (dynamic BiV, Bestel P and Ta).
+# Transcribes demo/time_dependent/time_dependent_bestel_biv.py (dynamic BiV, Bestel P and Ta),
+# the biventricular benchmark of Arostica et al. (2025), in everything but the geometry and fibres.
 #
 # Deviations from the demo:
-# - 1000 steps of 1 ms up to t = 1.0 s; results saved every 10 ms.
-# - Cavity volumes in loads.csv are allreduced over ranks (the demo's are rank-local).
+# - The geometry: the demo downloads the benchmark's own mesh and quadratic LDRB fibres, which
+#   the CLI cannot read; this template uses cardiac-geometriesx's BiV ellipsoid, scaled to
+#   metres, with its own LDRB fibres. Its results are therefore not the benchmark's.
+# - Results saved every 10 ms (the demo writes every step).
 # - Confirmed against the demo: Viscous() IS passed into CardiacModel, so [viscoelasticity]
-#   stays "viscous" (not "none"). All RV Bestel parameters below are copied verbatim from the
-#   demo's rv_pressure_model parameters dict.
-# - Load timing: the demo solves once at zero load, then at step i assigns the Bestel load
-#   evaluated at t_i = i*dt and writes/labels that solution at (i+1)*dt
-#   (time_dependent_bestel_biv.py:108,191-197). The CLI instead evaluates loads at each step's
-#   end time and labels the result there too, so the CLI's load trajectory leads the demo's
-#   labelled output by about 1-2 steps (1-2 ms).
+#   stays "viscous" (not "none"). All Bestel parameters below are copied verbatim from the demo.
+# Like the demo, it takes 1000 steps of 1 ms to t = 1.0 s and evaluates the loads at each
+# step's end time. The springs and dashpots are the benchmark's: on the epicardium along the
+# reference normal, on the base in every direction (one along the reference normal plus one
+# perpendicular to it), with the base spring at 1e6 Pa/m.
 # Needs: circulation, scipy, fenicsx-ldrb.
 
 [geometry]
@@ -42,17 +43,32 @@ base_bc = "free"
 [[bcs.robin]]
 marker = "EPI"
 value = "1e8 Pa/m"
+normal = "reference"
 [[bcs.robin]]
 marker = "EPI"
 value = "5e3 Pa*s/m"
 damping = true
+normal = "reference"
 [[bcs.robin]]
 marker = "BASE"
-value = "1e5 Pa/m"
+value = "1e6 Pa/m"
+normal = "reference"
+[[bcs.robin]]
+marker = "BASE"
+value = "1e6 Pa/m"
+perpendicular = true
+normal = "reference"
 [[bcs.robin]]
 marker = "BASE"
 value = "5e3 Pa*s/m"
 damping = true
+normal = "reference"
+[[bcs.robin]]
+marker = "BASE"
+value = "5e3 Pa*s/m"
+damping = true
+perpendicular = true
+normal = "reference"
 
 [[load]]
 target = "pressure"
@@ -90,6 +106,13 @@ sigma_mid = "4000 Pa"
 target = "activation"
 [load.profile]
 type = "bestel_activation"
+[load.profile.parameters]
+t_sys = "0.163 s"
+t_dias = "0.5 s"
+gamma = "0.005 s"
+a_max = "5 1/s"
+a_min = "-30 1/s"
+sigma_0 = "1.5e5 Pa"
 
 [time]
 end_time = "1 s"

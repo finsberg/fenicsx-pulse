@@ -698,7 +698,7 @@ comment documents the deviation — summarized here:
 | `ukb_bcs` | `demo/boundary_conditions/ukb_bcs.py` | `ukb-atlas`, `fenicsx-ldrb` | Pressures and Ta are tables instead of the demo's explicit Python loop; needs network access on first run (atlas download, cached afterwards). |
 | `cylinder_bestel` | `demo/geometries/cylinder.py` | `circulation`, `scipy` | 100 quasi-static steps of 10 ms to `t = 1.0 s`; the demo's regional stress/strain plots are replaced by `pulse post`'s derived fields. |
 | `bestel_lv` | `demo/time_dependent/time_dependent_bestel_lv.py` | `circulation`, `scipy` | 1000 steps of 1 ms to `t = 1.0 s`, saved every 10 ms; the load trajectory leads the demo's by about 1-2 steps (the CLI evaluates and labels loads at each step's end time, not its start). |
-| `bestel_biv` | `demo/time_dependent/time_dependent_bestel_biv.py` | `circulation`, `scipy`, `fenicsx-ldrb` | Same 1000-step/1 ms schedule and load-timing offset as `bestel_lv`; cavity volumes in `loads.csv` are allreduced over ranks (the demo's are rank-local). |
+| `bestel_biv` | `demo/time_dependent/time_dependent_bestel_biv.py` | `circulation`, `scipy`, `fenicsx-ldrb` | cardiac-geometriesx's BiV ellipsoid with its own LDRB fibres instead of the benchmark's mesh and fibres, which the demo downloads; saved every 10 ms. |
 
 ## See also
 
