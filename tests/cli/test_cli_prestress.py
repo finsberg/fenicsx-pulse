@@ -9,7 +9,16 @@ from mpi4py import MPI
 import dolfinx
 import numpy as np
 import pytest
-from cli_helpers import LV_GEOMETRY, WINDKESSEL, lv_sections, ode_section, write_cfg, write_file
+from cli_helpers import (
+    LV_GEOMETRY,
+    WINDKESSEL,
+    in_input_order,
+    lv_sections,
+    nodes_in_input_order,
+    ode_section,
+    write_cfg,
+    write_file,
+)
 
 import pulse
 from pulse.cli.config import ConfigError
@@ -65,17 +74,17 @@ def test_prestress_unloads_caches_and_remaps(tmp_path, lv_folder):
 
 def test_cached_result_is_reused_bit_for_bit(tmp_path, lv_folder, monkeypatch):
     conf = _conf(tmp_path, lv_folder)
-    first = build_simulation(conf).geo.mesh.geometry.x.copy()
+    first = nodes_in_input_order(build_simulation(conf).geo.mesh)
 
     def recomputed(self):
         raise AssertionError("the cached prestress was recomputed")
 
     monkeypatch.setattr(pulse.unloading.PrestressProblem, "unload", recomputed)
     second_sim = build_simulation(conf)
-    assert np.array_equal(first, second_sim.geo.mesh.geometry.x)
+    assert np.array_equal(first, nodes_in_input_order(second_sim.geo.mesh))
     # the remapped fibres too: a restart rebuilds them from the cached u_pre
-    first_f0 = build_simulation(conf).geo.f0.x.array
-    assert np.array_equal(first_f0, second_sim.geo.f0.x.array)
+    first_f0 = in_input_order(build_simulation(conf).geo.f0)
+    assert np.array_equal(first_f0, in_input_order(second_sim.geo.f0))
 
 
 def test_new_target_gets_a_new_cache_entry(tmp_path, lv_folder):
@@ -102,7 +111,7 @@ def test_overwrite_keeps_the_cache(tmp_path, lv_folder):
 def test_restart_recomputes_a_deleted_cache_with_a_warning(tmp_path, lv_folder, caplog):
     conf = _conf(tmp_path, lv_folder)
     run(conf)
-    x = build_simulation(conf).geo.mesh.geometry.x.copy()
+    x = nodes_in_input_order(build_simulation(conf).geo.mesh)
     MPI.COMM_WORLD.barrier()
     if MPI.COMM_WORLD.rank == 0:
         shutil.rmtree(conf.prestress.cache_folder)
@@ -112,7 +121,7 @@ def test_restart_recomputes_a_deleted_cache_with_a_warning(tmp_path, lv_folder, 
         run(longer, restart=True)
     if MPI.COMM_WORLD.rank == 0:
         assert "recomputing" in caplog.text
-    again = build_simulation(conf).geo.mesh.geometry.x
+    again = nodes_in_input_order(build_simulation(conf).geo.mesh)
     if MPI.COMM_WORLD.size == 1:
         assert np.array_equal(again, x)
     else:  # parallel MUMPS is not bit-reproducible: the prestress was solved again
@@ -145,7 +154,7 @@ def test_install_keeps_a_valid_entry(tmp_path, lv_folder):
     if MPI.COMM_WORLD.rank == 0:  # rank 0 removes its tmp folder before it returns
         assert [p.name for p in conf.prestress.cache_folder.iterdir()] == [folder.name]
     cached = build_prestress(conf, build_geometry(conf.geometry))
-    assert np.array_equal(cached.u_pre.x.array, first.u_pre.x.array)
+    assert np.array_equal(in_input_order(cached.u_pre), in_input_order(first.u_pre))
 
 
 def test_failed_prestress_caches_nothing(tmp_path, lv_folder, monkeypatch):

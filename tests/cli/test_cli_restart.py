@@ -7,7 +7,7 @@ from mpi4py import MPI
 import io4dolfinx
 import numpy as np
 import pytest
-from cli_helpers import write_cfg
+from cli_helpers import in_input_order, write_cfg
 
 from pulse.cli.config import ConfigError
 from pulse.cli.overrides import load_config
@@ -25,7 +25,7 @@ from pulse.cli.runner import (
 def _final_state(conf):
     sim = build_simulation(conf)
     sim.restore()
-    return {name: f.x.array.copy() for name, f in sim.restart_functions()}
+    return {name: in_input_order(f) for name, f in sim.restart_functions()}
 
 
 @pytest.mark.parametrize("rigid_body_constraint", [False, True])
