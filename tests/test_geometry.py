@@ -149,7 +149,6 @@ def test_HeartGeometry_biv(tmp_path):
     assert np.isclose(geo2.volume(["RV"]), endo_rv_volume, rtol=0.05)
 
 
-
 def test_volume_and_base_center_are_the_whole_on_every_process(tmp_path):
     """The volume and the base centre are integrals over the whole surface, so every process
     must get the same value, whatever part of the surface it holds. On two processes this
@@ -165,6 +164,7 @@ def test_volume_and_base_center_are_the_whole_on_every_process(tmp_path):
     assert np.isclose(volume, 1772.9570488626932)
     np.testing.assert_allclose(center, LV_OPENING_CENTER, atol=1e-8)
     assert comm.allgather(volume) == [volume] * comm.size
+
 
 # --- The cavity volume does not depend on where the cavity is ----------------------------------
 
