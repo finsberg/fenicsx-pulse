@@ -30,7 +30,7 @@ from .runner import (
     MechanicsSimulation,
     _on_rank0,
     build_simulation,
-    read_result_times,
+    result_steps,
 )
 
 logger = logging.getLogger(__name__)
@@ -98,6 +98,10 @@ def _interpolation_points(V):
     return points() if callable(points) else points
 
 
+#: The saved times and the results file holding each, from :func:`result_steps`.
+Steps = list[tuple[float, Path]]
+
+
 def _read_step(sim: MechanicsSimulation, path: Path, t: float) -> None:
     io4dolfinx.read_function(path, sim.problem.u, time=t, name="u", backend=IO_BACKEND)
     sim.problem.u.x.scatter_forward()
@@ -107,16 +111,16 @@ def _read_step(sim: MechanicsSimulation, path: Path, t: float) -> None:
     sim.loads.update(float(t))
 
 
-def _write_vtx(sim: MechanicsSimulation, path: Path, times, post: Path) -> None:
+def _write_vtx(sim: MechanicsSimulation, steps: Steps, post: Path) -> None:
     out = post / "displacement.bp"
     with dolfinx.io.VTXWriter(sim.comm, out, [sim.problem.u], engine="BP4") as vtx:
-        for t in times:
+        for t, path in steps:
             _read_step(sim, path, t)
             vtx.write(float(t))
     logger.info(f"VTX output for ParaView written to {out}")
 
 
-def _write_fields(sim: MechanicsSimulation, path: Path, times, post: Path) -> None:
+def _write_fields(sim: MechanicsSimulation, steps: Steps, post: Path) -> None:
     names = sim.conf.postprocess.fields
     if sim.geo.f0 is None:
         raise ConfigError("postprocess.fields needs a fibre field (geometry.fibers)")
@@ -138,7 +142,7 @@ def _write_fields(sim: MechanicsSimulation, path: Path, times, post: Path) -> No
     functions = {n: dolfinx.fem.Function(V, name=n) for n in exprs}
     out = post / "fields.bp"
     with dolfinx.io.VTXWriter(mesh.comm, out, list(functions.values()), engine="BP4") as vtx:
-        for t in times:
+        for t, path in steps:
             _read_step(sim, path, t)
             for n, expr in compiled.items():
                 functions[n].interpolate(expr)
@@ -191,11 +195,11 @@ def _evaluate(u: dolfinx.fem.Function, points: dict[str, np.ndarray]) -> dict[st
     return {n: values[i] / found[i] for i, n in enumerate(names)}
 
 
-def _write_points(sim: MechanicsSimulation, path: Path, times, post: Path) -> None:
+def _write_points(sim: MechanicsSimulation, steps: Steps, post: Path) -> None:
     points = _probe_points(sim)
     _evaluate(sim.problem.u, points)  # fail before reading every step if a point is outside
     rows = []
-    for t in times:
+    for t, path in steps:
         _read_step(sim, path, t)
         values = _evaluate(sim.problem.u, points)
         row = {"t": float(t)}
@@ -321,15 +325,15 @@ def run_post(conf: Config, comm=MPI.COMM_WORLD) -> Path:
         raise ConfigError(f"No results found at {path}. Run `pulse run <config>` first.")
     _check_matches_run(conf, comm)
     sim = build_simulation(conf, comm)
-    times = read_result_times(path, comm)
+    steps = result_steps(folder, comm)
     post = folder / "post"
     _on_rank0(comm, OSError, lambda: post.mkdir(parents=True, exist_ok=True))
     if conf.postprocess.vtx:
-        _write_vtx(sim, path, times, post)
+        _write_vtx(sim, steps, post)
     if conf.postprocess.fields:
-        _write_fields(sim, path, times, post)
+        _write_fields(sim, steps, post)
     if conf.postprocess.points or conf.postprocess.vertex_tags:
-        _write_points(sim, path, times, post)
+        _write_points(sim, steps, post)
     if conf.postprocess.plots:
         try:
             import matplotlib  # noqa: F401

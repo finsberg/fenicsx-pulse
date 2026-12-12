@@ -18,7 +18,9 @@ from pulse.cli.runner import (
     RESULTS,
     build_simulation,
     read_result_times,
+    result_steps,
     run,
+    segment_paths,
 )
 
 
@@ -57,7 +59,7 @@ def test_restart_matches_continuous_run(tmp_path, problem_type, rigid_body_const
     assert list(restarted) == list(continuous)
     for name, values in continuous.items():
         assert np.array_equal(restarted[name], values), name  # bit for bit
-    times = read_result_times(second.output.folder / RESULTS, MPI.COMM_WORLD)
+    times = read_result_times(second.output.folder, MPI.COMM_WORLD)
     np.testing.assert_allclose(times, np.arange(7) * 0.1)
     with open(second.output.folder / LOADS) as f:
         t_rows = [float(r["t"]) for r in csv.DictReader(f)]
@@ -87,6 +89,46 @@ def test_restart_accepts_a_checkpoint_without_problem_metadata(tmp_path):
     longer = load_config(write_cfg(tmp_path), sets=['time.end_time="0.5 s"'], environ={})
     run(longer, restart=True)
     np.testing.assert_allclose(_loads_times(folder), [0.0, 0.1, 0.2, 0.3, 0.4, 0.5])
+
+
+def test_restart_accepts_a_checkpoint_without_its_file(tmp_path):
+    """pulse <= 0.13 wrote every checkpoint to restart.h5 and did not name the file."""
+    conf = load_config(write_cfg(tmp_path), environ={})
+    run(conf)
+    folder = conf.output.folder
+    if MPI.COMM_WORLD.rank == 0:
+        meta = json.loads((folder / RESTART_META).read_text())
+        assert meta["mechanics"].pop("file") == RESTART
+        (folder / RESTART_META).write_text(json.dumps(meta))
+    MPI.COMM_WORLD.barrier()
+    longer = load_config(write_cfg(tmp_path), sets=['time.end_time="0.5 s"'], environ={})
+    run(longer, restart=True)
+    np.testing.assert_allclose(_loads_times(folder), [0.0, 0.1, 0.2, 0.3, 0.4, 0.5])
+
+
+def test_each_restart_writes_its_own_files(tmp_path):
+    """A restart never appends to an earlier run's io4dolfinx files (see pulse.cli.runner)."""
+    cfg = write_cfg(tmp_path)
+    conf = load_config(cfg, environ={})
+    run(conf)
+    folder = conf.output.folder
+    for k, end in ((1, "0.4 s"), (2, "0.5 s")):
+        run(load_config(cfg, sets=[f'time.end_time="{end}"'], environ={}), restart=True)
+        meta = json.loads((folder / RESTART_META).read_text())["mechanics"]
+        assert meta["file"] == f"restart-{k}.h5"
+        assert segment_paths(folder, RESULTS, MPI.COMM_WORLD)[k].name == f"results-{k}.h5"
+    np.testing.assert_allclose(read_result_times(folder, MPI.COMM_WORLD), np.arange(6) * 0.1)
+    assert [p.name for _, p in result_steps(folder, MPI.COMM_WORLD)] == [
+        RESULTS,
+        RESULTS,
+        RESULTS,
+        RESULTS,
+        "results-1.h5",
+        "results-2.h5",
+    ]
+    run(conf, overwrite=True)
+    assert [p.name for p in segment_paths(folder, RESULTS, MPI.COMM_WORLD)] == [RESULTS]
+    assert [p.name for p in segment_paths(folder, RESTART, MPI.COMM_WORLD)] == [RESTART]
 
 
 def test_restart_rejects_changed_physics(tmp_path):
@@ -208,7 +250,7 @@ def test_restart_with_finer_save_every_keeps_loads_in_sync(tmp_path, monkeypatch
     finer = load_config(cfg, sets=['output.save_every="0.1 s"'], environ={})
     run(finer, restart=True)
     folder = finer.output.folder
-    times = read_result_times(folder / RESULTS, MPI.COMM_WORLD)
+    times = read_result_times(folder, MPI.COMM_WORLD)
     rows = _loads_times(folder)
     assert len(rows) == len(set(rows))  # no duplicated rows
     np.testing.assert_allclose(sorted(rows), rows)
@@ -231,3 +273,48 @@ def test_restart_with_empty_loads_csv_rewrites_header(tmp_path):
     with open(folder / LOADS) as f:
         assert f.readline() == header
     np.testing.assert_allclose(_loads_times(folder), [0.3, 0.4, 0.5])
+
+
+def test_restart_on_another_partition_matches_continuous_run(tmp_path):
+    """A restart whose mesh is partitioned differently must not append to the first run's files.
+
+    io4dolfinx stores a function's dofmap once per file and the values of every later write in
+    the writer's own dof numbering, so a second partition appending to one file is read back
+    scrambled. Here the restart runs on rank 0 alone, which numbers the dofs differently from a
+    run on several ranks; on one rank this is an ordinary restart.
+    """
+    problem = {"type": "static", "u_space": "P_1"}
+    full = load_config(
+        write_cfg(tmp_path / "a", problem=problem, time={"end_time": "0.6 s", "dt": "0.1 s"}),
+        environ={},
+    )
+    run(full)
+    first = load_config(
+        write_cfg(tmp_path / "b", problem=problem, time={"end_time": "0.3 s", "dt": "0.1 s"}),
+        environ={},
+    )
+    run(first)
+    second = load_config(
+        tmp_path / "b" / "config.toml",
+        sets=['time.end_time="0.6 s"'],
+        environ={},
+    )
+    error = None
+    if MPI.COMM_WORLD.rank == 0:
+        try:
+            run(second, restart=True, comm=MPI.COMM_SELF)
+        except Exception as e:  # noqa: BLE001 - raised on every rank below
+            error = repr(e)
+    assert MPI.COMM_WORLD.bcast(error, root=0) is None
+    restarted, continuous = _final_state(second), _final_state(full)
+    for name, values in continuous.items():
+        np.testing.assert_allclose(restarted[name], values, rtol=0, atol=1e-14, err_msg=name)
+    steps = [result_steps(c.output.folder, MPI.COMM_WORLD) for c in (full, second)]
+    assert [t for t, _ in steps[1]] == pytest.approx([t for t, _ in steps[0]])
+    us = [build_simulation(c).problem.u for c in (full, second)]
+    for (t, a), (_, b) in zip(*steps):
+        values = []
+        for u, path in zip(us, (a, b)):
+            io4dolfinx.read_function(path, u, time=t, name="u", backend="h5py")
+            values.append(in_input_order(u))
+        np.testing.assert_allclose(values[1], values[0], rtol=0, atol=1e-14, err_msg=f"t={t}")

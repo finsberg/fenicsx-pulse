@@ -6,17 +6,30 @@ Output folder layout (``conf.output.folder``)::
     config.resolved.toml   the fully resolved configuration of the (latest) run
     run.json               run metadata (versions, ranks, status: running/finished/failed)
     results.h5             io4dolfinx: ``u`` (+ ``p`` if incompressible) every output.save_every
+    results-<k>.h5         the same, written by the k-th restart
     loads.csv              t [s], every load [Pa], volume_<marker> [m^3] for cavity markers
     restart.h5             io4dolfinx: the ``mechanics_*`` state functions
-    restart.json           {"mechanics": {t, step, physics_hash, functions, problem}} of the
-                           latest checkpoint (``problem``: the problem's restart_metadata())
+    restart-<k>.h5         the same, written by the k-th restart
+    restart.json           {"mechanics": {t, step, file, physics_hash, functions, problem}} of
+                           the latest checkpoint (``file``: the restart file holding it;
+                           ``problem``: the problem's restart_metadata())
     output.log             log file (``output_all_cpus.log`` too when running on >1 rank)
 
-Both files are HDF5, written and read with io4dolfinx's h5py backend (:data:`IO_BACKEND`),
-named in every call: io4dolfinx 2.0 changed its default from adios2 to h5py, and neither
-reads the other's files. The h5py backend refuses a function written at a timestamp it already
-holds. So a restarted run never writes a ``results.h5`` timestamp ``<=`` the last one already
-there, and a checkpoint skips the functions ``restart.h5`` already holds at its time.
+The ``.h5`` files are HDF5, written and read with io4dolfinx's h5py backend
+(:data:`IO_BACKEND`), named in every call: io4dolfinx 2.0 changed its default from adios2 to
+h5py, and neither reads the other's files.
+
+Each restart writes new files (a *segment*, see :func:`segment_path`) instead of appending to
+the old ones. io4dolfinx stores a function's dofmap once per file, with its first write, and
+the values of every write in the writer's own dof numbering. A restart builds the mesh again,
+and that build can be partitioned and numbered differently (on another number of ranks always,
+on the same number often), so its values appended to the old file would be read back through
+the old dofmap: scrambled, without an error. Readers go through :func:`result_steps`, and a
+restore reads the restart file ``restart.json`` names.
+
+The h5py backend refuses a function written at a timestamp the file already holds. So a
+restarted run never writes a result at a time ``<=`` the last one already saved, and a
+checkpoint skips the functions its file already holds at its time.
 """
 
 import csv
@@ -24,6 +37,7 @@ import datetime
 import json
 import logging
 import os
+import re
 import shutil
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -70,8 +84,9 @@ LOADS = "loads.csv"
 PERFORMANCE = "performance.json"
 NAMESPACE = "mechanics"
 
-# Everything pulse writes into an output folder. --overwrite deletes exactly these and nothing
-# else, since the output folder may be the config's own directory.
+# Everything pulse writes into an output folder, besides the restarts' results-<k>.h5 and
+# restart-<k>.h5 (see _segment_files). --overwrite deletes exactly these and nothing else, since
+# the output folder may be the config's own directory.
 _ARTIFACT_NAMES = (
     RESULTS,
     RESTART,
@@ -131,6 +146,7 @@ def _write_json(path: Path, data: dict, comm) -> None:
 
 def _remove_artifacts(folder: Path) -> None:
     paths = [folder / name for name in _ARTIFACT_NAMES]
+    paths += [p for name in (RESULTS, RESTART) for p in _segment_files(folder, name).values()]
     for p in paths:
         if p.is_dir() and not p.is_symlink():
             shutil.rmtree(p)
@@ -138,9 +154,62 @@ def _remove_artifacts(folder: Path) -> None:
             p.unlink()
 
 
-def read_result_times(path: Path, comm, name: str = "u") -> np.ndarray:
-    """Sorted, unique timestamps of ``name`` in the io4dolfinx file ``path``."""
-    return np.unique(stored_times(path, comm, name))
+_SEGMENT = re.compile(r"^(?P<stem>results|restart)-(?P<index>[1-9][0-9]*)\.h5$")
+
+
+def segment_path(folder: Path, name: str, index: int) -> Path:
+    """The file ``name`` (:data:`RESULTS` or :data:`RESTART`) of segment ``index`` of a run.
+
+    Segment 0, a run started afresh, writes ``name`` itself; the k-th restart writes
+    ``results-<k>.h5`` / ``restart-<k>.h5``. See the module docstring for why a restart never
+    appends to an earlier segment's files.
+    """
+    if index == 0:
+        return folder / name
+    return folder / f"{Path(name).stem}-{index}.h5"
+
+
+def _segment_files(folder: Path, name: str) -> dict[int, Path]:
+    """The files of ``name`` in ``folder`` that exist, by segment, as this rank sees them."""
+    found = {0: folder / name} if (folder / name).exists() else {}
+    if folder.is_dir():
+        stem = Path(name).stem
+        for path in folder.iterdir():
+            m = _SEGMENT.match(path.name)
+            if m is not None and m["stem"] == stem:
+                found[int(m["index"])] = path
+    return found
+
+
+def segment_paths(folder: Path, name: str, comm) -> list[Path]:
+    """The files of ``name`` in ``folder`` that exist, in segment order, as rank 0 sees them."""
+    files = _segment_files(folder, name) if comm.rank == 0 else None
+    files = comm.bcast(files, root=0)
+    return [files[k] for k in sorted(files)]
+
+
+def _next_segment(folder: Path, comm) -> int:
+    """The segment a restart in ``folder`` writes: one past every segment already there."""
+    index = None
+    if comm.rank == 0:
+        used = [k for name in (RESULTS, RESTART) for k in _segment_files(folder, name)]
+        index = max(used, default=-1) + 1
+    return comm.bcast(index, root=0)
+
+
+def result_steps(folder: Path, comm, name: str = "u") -> list[tuple[float, Path]]:
+    """Every saved time of ``name`` in the output ``folder``, sorted, each with the results file
+    (of whichever segment) that holds it."""
+    steps: dict[float, Path] = {}
+    for path in segment_paths(folder, RESULTS, comm):
+        for t in np.unique(stored_times(path, comm, name)):
+            steps[float(t)] = path  # a later segment wins, should two hold the same time
+    return sorted(steps.items())
+
+
+def read_result_times(folder: Path, comm, name: str = "u") -> np.ndarray:
+    """Sorted, unique saved times of ``name`` in the output ``folder``, over every segment."""
+    return np.array([t for t, _ in result_steps(folder, comm, name)], dtype=float)
 
 
 def stored_times(path: Path, comm, name: str) -> np.ndarray:
@@ -394,6 +463,7 @@ class MechanicsSimulation:
     _last_saved: float = field(default=-np.inf, repr=False)
     _last_row: float = field(default=-np.inf, repr=False)
     _checkpoints: np.ndarray = field(default_factory=lambda: np.zeros(0), repr=False)
+    _segment: int = field(default=0, repr=False)  # see segment_path; restore() starts a new one
 
     def __post_init__(self) -> None:
         if isinstance(self.coupling, NoCoupling) and self.coupling.problem is None:
@@ -567,7 +637,7 @@ class MechanicsSimulation:
         t = self.t
         tol = self._tol()
         if t > self._last_saved + tol:
-            path = self.folder / RESULTS
+            path = segment_path(self.folder, RESULTS, self._segment)
             io4dolfinx.write_function_on_input_mesh(
                 path,
                 self.problem.u,
@@ -598,13 +668,11 @@ class MechanicsSimulation:
         return out
 
     def checkpoint(self) -> None:
-        """Write the state at ``t`` to restart.h5 and point restart.json at it.
+        """Write the state at ``t`` to this segment's restart file and point restart.json at it.
 
-        restart.h5 already holding a complete checkpoint at ``t`` (a run killed between the two
-        writes, restarted from an earlier checkpoint) only updates restart.json. A run killed
-        partway through writing restart.h5 left some of the functions at ``t``: those are
-        skipped, since io4dolfinx's h5py backend refuses a second write at a stored timestamp.
-        Either way the stored data is the same state.
+        A complete checkpoint at ``t`` already in that file only updates restart.json, and the
+        functions it already holds at ``t`` are skipped, since io4dolfinx's h5py backend refuses
+        a second write at a stored timestamp. Either way the stored data is the same state.
         """
         with self.monitor.track_time("checkpoint"):
             self._checkpoint()
@@ -614,8 +682,8 @@ class MechanicsSimulation:
         functions = self.restart_functions()
         tol = self._tol()
         exists = bool(np.any(np.abs(self._checkpoints - t) < tol))
+        path = segment_path(self.folder, RESTART, self._segment)
         if not exists:
-            path = self.folder / RESTART
             for name, f in functions:
                 stored = self._stored_times(name) if path.exists() else np.zeros(0)
                 if np.any(np.abs(stored - t) < tol):
@@ -631,6 +699,7 @@ class MechanicsSimulation:
             NAMESPACE: {
                 "t": t,
                 "step": self.step_index,
+                "file": path.name,
                 "physics_hash": physics_hash(self.conf),
                 "functions": [name for name, _ in functions],
                 "problem": self.problem.restart_metadata(),
@@ -647,7 +716,8 @@ class MechanicsSimulation:
         self._checkpoints = np.append(self._checkpoints, t)
 
     def _stored_times(self, name: str) -> np.ndarray:
-        return stored_times(self.folder / RESTART, self.comm, name)
+        """The times of ``name`` in the restart file this simulation writes."""
+        return stored_times(segment_path(self.folder, RESTART, self._segment), self.comm, name)
 
     def _restore_coupling(self, meta: dict[str, Any]) -> None:
         """Load the coupling's and the hooks' state of a checkpoint, after its Functions."""
@@ -677,7 +747,11 @@ class MechanicsSimulation:
             hook.load_state_dict(state)
 
     def restore(self) -> None:
-        """Load the latest checkpoint (restart.json) into the problem and set ``t``/``step``."""
+        """Load the latest checkpoint (restart.json) into the problem and set ``t``/``step``.
+
+        From here on this simulation writes a new segment (see :func:`segment_path`): its mesh
+        may be numbered differently from the one that wrote the files already there.
+        """
         folder = self.folder
         meta = json.loads((folder / RESTART_META).read_text())[NAMESPACE]
         functions = self.restart_functions()
@@ -689,35 +763,28 @@ class MechanicsSimulation:
             )
         t = float(meta["t"])
         tol = self._tol()
-        stored = self._stored_times(names[0])
+        # pulse <= 0.13 wrote every checkpoint to restart.h5 and did not name the file.
+        path = folder / meta.get("file", RESTART)
+        stored = stored_times(path, self.comm, names[0])
         if stored.size == 0 or np.min(np.abs(stored - t)) >= tol:
             raise ConfigError(
-                f"Cannot restart: {folder / RESTART} has no checkpoint at t={t} s named by "
+                f"Cannot restart: {path} has no checkpoint at t={t} s named by "
                 f"{folder / RESTART_META} (stored: {sorted(set(stored.tolist()))})",
             )
         t_file = float(stored[np.argmin(np.abs(stored - t))])
         for name, f in functions:
-            io4dolfinx.read_function(
-                folder / RESTART,
-                f,
-                time=t_file,
-                name=name,
-                backend=IO_BACKEND,
-            )
+            io4dolfinx.read_function(path, f, time=t_file, name=name, backend=IO_BACKEND)
             f.x.scatter_forward()
         # pulse 0.11.0's restart.json has no "problem" entry; its problems had no metadata.
         self.problem.load_restart_metadata(meta.get("problem", {}))
         self._restore_coupling(meta)
-        # Only checkpoints whose every function is present may be reused instead of rewritten.
-        complete = stored
-        for name in names[1:]:
-            times = self._stored_times(name)
-            complete = complete[[bool(np.any(np.abs(times - c) < tol)) for c in complete]]
-        self._checkpoints = complete
+        self._segment = _next_segment(folder, self.comm)
+        self._checkpoints = np.zeros(0)  # the new segment's restart file holds none yet
         self.t = t
         self.step_index = int(meta["step"])
-        if (folder / RESULTS).exists():
-            self._last_saved = float(read_result_times(folder / RESULTS, self.comm).max())
+        saved = result_steps(folder, self.comm)
+        if saved:
+            self._last_saved = saved[-1][0]
         fields = self.csv_fields()
         last_row = [-np.inf]
 
@@ -876,7 +943,7 @@ def _run(sim: MechanicsSimulation, comm, restart: bool) -> Path:
     record["status"] = "finished"
     record["end"] = datetime.datetime.now().isoformat()
     _write_json(folder / RUN_META, record, comm)
-    logger.info(f"Simulation finished. Results in {folder / RESULTS}")
+    logger.info(f"Simulation finished. Results in {folder}")
     return folder
 
 

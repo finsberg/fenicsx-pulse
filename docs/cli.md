@@ -314,9 +314,11 @@ output/
   run.json                # versions, n_ranks, start/end wall time, status: running/finished/failed
   output.log              # log file (output_all_cpus.log too when running on >1 rank)
   results.h5               # io4dolfinx: u (+ p if incompressible), every output.save_every
+  results-1.h5, ...         # the same, written by each --restart (see below)
   loads.csv                 # t [s], every load [Pa], volume_<marker> [m^3] for cavity markers
   restart.h5                 # io4dolfinx: the mechanics_* state functions
-  restart.json                # the latest complete checkpoint's time/step and a physics hash
+  restart-1.h5, ...           # the same, written by each --restart
+  restart.json                # the latest complete checkpoint's time/step/file and a physics hash
   performance.json             # timing summary (only with output.performance = true)
   post/                         # written by `pulse post`, see below
 ```
@@ -328,7 +330,7 @@ marker (`ENDO`, `LV`, `RV`) that carries a pressure load — summed over MPI ran
 
 `pulse run` never writes VTX itself — only the io4dolfinx files above, which are HDF5, written
 with io4dolfinx's h5py backend whatever its default (`pulse.cli.runner.IO_BACKEND`). `pulse post config.toml`
-reads `results.h5` (which can happen later, on any number of ranks, independent of how many ranks
+reads `results.h5` and every restart's `results-<k>.h5` (which can happen later, on any number of ranks, independent of how many ranks
 the run itself used) and writes into `post/`. The config given to `pulse post` must describe the
 same physics as the run that wrote `results.h5` — the same check as for `--restart` (below),
 against the hash in `restart.json`, or, if the run stopped before writing its first checkpoint,
@@ -370,10 +372,15 @@ by hand) is refused by default — `pulse` never silently deletes anything:
   Restarting on a **different number of MPI ranks** than the original run is allowed. If the run
   stopped before its first checkpoint there is no `restart.json` yet, and both `--restart` and a
   plain rerun are refused with a message saying so — use `--overwrite` to start over.
-- A restart never rewrites a `results.h5` timestamp that's already there: io4dolfinx's h5py
-  backend refuses a second write at a stored timestamp, so the runner skips it. Likewise, a
-  checkpoint skips the functions `restart.h5` already holds at its time, which a run killed
-  partway through writing that checkpoint leaves behind.
+- A restart writes its results and checkpoints to new files, `results-<k>.h5` and
+  `restart-<k>.h5` for the k-th restart, and never appends to the earlier ones. io4dolfinx stores
+  a function's dofmap once per file and every later write's values in the writer's own dof
+  numbering, and a restart builds the mesh again, often partitioned and numbered differently
+  (always so on another number of ranks). Values appended to the old file would be read back
+  scrambled, without an error. `restart.json` names the file holding its checkpoint, and
+  `pulse post` reads every `results*.h5` in time order. `--overwrite` deletes them all.
+- A restart never writes a result at a time already saved: io4dolfinx's h5py backend refuses a
+  second write at a stored timestamp, so the runner skips it.
 
 ## Newton failures
 

@@ -33,6 +33,18 @@ def test_post_writes_everything(tmp_path):
     assert (post / "loads.png").exists()
 
 
+def test_post_reads_every_restart(tmp_path):
+    """A restart writes its results to a file of its own; post reads them all, in time order."""
+    box = {"type": "box", "nx": 2, "ny": 2, "nz": 2, "fibers": {"type": "axis"}}
+    _run(tmp_path, geometry=box)
+    longer = load_config(tmp_path / "config.toml", sets=['time.end_time="0.5 s"'], environ={})
+    run(longer, restart=True)
+    with open(run_post(longer) / "points.csv") as f:
+        rows = list(csv.DictReader(f))
+    assert [float(r["t"]) for r in rows] == pytest.approx([0.0, 0.1, 0.2, 0.3, 0.4, 0.5])
+    assert all(float(r["tip_ux"]) != 0.0 for r in rows[1:])  # the restart's rows were read
+
+
 def test_post_refuses_other_physics(tmp_path):
     conf = _run(tmp_path)
     changed = load_config(
