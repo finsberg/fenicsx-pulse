@@ -1,5 +1,7 @@
 import csv
 
+from mpi4py import MPI
+
 import pytest
 from cli_helpers import write_cfg
 
@@ -31,6 +33,27 @@ def test_post_writes_everything(tmp_path):
     assert float(rows[-1]["tip_ux"]) != 0.0
     pytest.importorskip("matplotlib")
     assert (post / "loads.png").exists()
+
+
+def test_post_reads_every_mesh_group_of_an_unmerged_restart(tmp_path, monkeypatch):
+    """A restart killed before its end leaves results.h5 in several mesh groups (one per build of
+    the mesh); post reads each saved time through its own group, in time order."""
+    import pulse.cli.runner as runner
+
+    box = {"type": "box", "nx": 2, "ny": 2, "nz": 2, "fibers": {"type": "axis"}}
+    _run(tmp_path, geometry=box)
+    longer = load_config(tmp_path / "config.toml", sets=['time.end_time="0.5 s"'], environ={})
+    monkeypatch.setattr(runner, "_merge_outputs", lambda sim: None)
+    run(longer, restart=True)
+    monkeypatch.undo()
+    assert runner.mesh_names(longer.output.folder / runner.RESULTS, MPI.COMM_WORLD) == [
+        runner.MESH,
+        "mesh-1",
+    ]
+    with open(run_post(longer) / "points.csv") as f:
+        rows = list(csv.DictReader(f))
+    assert [float(r["t"]) for r in rows] == pytest.approx([0.0, 0.1, 0.2, 0.3, 0.4, 0.5])
+    assert all(float(r["tip_ux"]) != 0.0 for r in rows[1:])  # the restart's rows were read
 
 
 def test_post_refuses_other_physics(tmp_path):

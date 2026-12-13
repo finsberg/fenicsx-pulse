@@ -211,7 +211,11 @@ comm = MPI.COMM_WORLD
 outdir = Path("time-dependent-bestel-lv")
 outdir.mkdir(parents=True, exist_ok=True)
 
-# Next we create the geometry, which is an ellipsoid with a fiber field varying from -60 to 60 degrees in the endocardium and epicardium and interpolated into a Quadrature_6 function space
+# Next we create the geometry, which is an ellipsoid with a fiber field varying from -60 degrees on the endocardium to 60 degrees on the epicardium, as in the benchmark, and interpolated into a Quadrature_6 function space.
+#
+# ```{note}
+# To keep the demo quick we use a coarse mesh (`psize_ref=0.03`). The benchmark's reference solutions were computed on a mesh of about 0.005 m, and on this problem the displacements are far from mesh converged at 0.03 m: at 0.4 s the $x$-displacement of the benchmark's point $p_0 = (0.025, 0.03, 0)$ m is about -23 mm at 0.03 m, -27 mm at 0.02 m, -30 mm at 0.01 m and -35 mm at 0.005 m, against the published range of -35.5 to -33.9 mm. Set `psize_ref=0.005` (and run in parallel) to compare with the published results.
+# ```
 
 geodir = outdir / "geometry"
 if not (geodir / "geometry.h5").exists():
@@ -230,8 +234,8 @@ if not (geodir / "geometry.h5").exists():
         mu_apex_epi=-math.pi,
         mu_base_epi=-math.acos(5 / 20),
         comm=comm,
-        fiber_angle_epi=-60,
-        fiber_angle_endo=60,
+        fiber_angle_epi=60,
+        fiber_angle_endo=-60,
     )
 
 # We load the geometry and convert it to the format used by `fenicsx-pulse`.
@@ -278,31 +282,54 @@ model = pulse.CardiacModel(
 traction = pulse.Variable(dolfinx.fem.Constant(geometry.mesh, dolfinx.default_scalar_type(0.0)), "Pa")
 neumann = pulse.NeumannBC(traction=traction, marker=geometry.markers["ENDO"][0])
 
-# and Robin boundary conditions on the epicardium and base
+# and Robin boundary conditions on the epicardium and base. As in {eq}`dyn_bc`, the
+# epicardial spring and dashpot act along the reference normal $N$ only, while those on the
+# base act on the whole displacement and velocity. We get the latter by adding a spring along
+# $N$ and one perpendicular to it, since $\alpha u = \alpha (N \otimes N) u + \alpha (I - N \otimes N) u$.
 #
 
+reference = pulse.boundary_conditions.RobinNormal.reference
 alpha_epi = pulse.Variable(
     dolfinx.fem.Constant(geometry.mesh, dolfinx.default_scalar_type(1e8)), "Pa / m",
 )
-robin_epi_u = pulse.RobinBC(value=alpha_epi, marker=geometry.markers["EPI"][0])
+robin_epi_u = pulse.RobinBC(value=alpha_epi, marker=geometry.markers["EPI"][0], normal=reference)
 beta_epi = pulse.Variable(
     dolfinx.fem.Constant(geometry.mesh, dolfinx.default_scalar_type(5e3)), "Pa s/ m",
 )
-robin_epi_v = pulse.RobinBC(value=beta_epi, marker=geometry.markers["EPI"][0], damping=True)
+robin_epi_v = pulse.RobinBC(
+    value=beta_epi, marker=geometry.markers["EPI"][0], damping=True, normal=reference,
+)
 
 alpha_base = pulse.Variable(
     dolfinx.fem.Constant(geometry.mesh, dolfinx.default_scalar_type(1e5)), "Pa / m",
 )
-robin_base_u = pulse.RobinBC(value=alpha_base, marker=geometry.markers["BASE"][0])
 beta_base = pulse.Variable(
     dolfinx.fem.Constant(geometry.mesh, dolfinx.default_scalar_type(5e3)), "Pa s/ m",
 )
-robin_base_v = pulse.RobinBC(value=beta_base, marker=geometry.markers["BASE"][0], damping=True)
+robin_base = []
+for perpendicular in (False, True):
+    robin_base.append(
+        pulse.RobinBC(
+            value=alpha_base,
+            marker=geometry.markers["BASE"][0],
+            normal=reference,
+            perpendicular=perpendicular,
+        ),
+    )
+    robin_base.append(
+        pulse.RobinBC(
+            value=beta_base,
+            marker=geometry.markers["BASE"][0],
+            damping=True,
+            normal=reference,
+            perpendicular=perpendicular,
+        ),
+    )
 
 # We assemble the boundary conditions
 #
 
-bcs = pulse.BoundaryConditions(robin=(robin_epi_u, robin_epi_v, robin_base_u, robin_base_v), neumann=(neumann,))
+bcs = pulse.BoundaryConditions(robin=(robin_epi_u, robin_epi_v, *robin_base), neumann=(neumann,))
 
 # Finally we create a `DynamicProblem`
 
@@ -313,33 +340,33 @@ problem = pulse.problem.DynamicProblem(model=model, geometry=geometry, bcs=bcs, 
 # log.set_log_level(log.LogLevel.INFO)
 problem.solve()
 
-# The next step is to get the activation and pressure as a function of time. For this we use the time step from the problem parameters
+# The next step is to get the activation and pressure as a function of time. For this we use the time step from the problem parameters. The step from $t_i$ to $t_{i+1}$ solves for the displacement at $t_{i+1}$, so we evaluate the loads at the end of each step, $t_{i+1}$
 
 dt = problem.parameters["dt"].to_base_units()
-times = np.arange(0.0, 1.0, dt)
+times = dt * np.arange(1, round(1.0 / dt) + 1)
 
 # We solve the Bestel model for the pressure and activation which is already implemented in the [`circulation` package](https://computationalphysiology.github.io/circulation/examples/bestel.html)
 
 pressure_model = circulation.bestel.BestelPressure()
 res = solve_ivp(
     pressure_model,
-    [0.0, 1.0],
+    [0.0, times[-1]],
     [0.0],
     t_eval=times,
     method="Radau",
 )
-# Convert the pressure from Pa to kPa
+# The pressure, in Pa
 pressure = res.y[0]
 
 activation_model = circulation.bestel.BestelActivation()
 res = solve_ivp(
     activation_model,
-    [0.0, 1.0],
+    [0.0, times[-1]],
     [0.0],
     t_eval=times,
     method="Radau",
 )
-# Convert the pressure from Pa to kPa
+# The active tension, in Pa
 activation = res.y[0]
 
 # Let us also plot the profiles of the pressure and activation
@@ -374,7 +401,7 @@ for i, (tai, pi, ti) in enumerate(zip(activation, pressure, times)):
     traction.assign(pi)
     Ta.assign(tai)
     problem.solve()
-    vtx.write((i + 1) * dt)
+    vtx.write(ti)
 
     volumes.append(geo.mesh.comm.allreduce(dolfinx.fem.assemble_scalar(volume_form)))
 
