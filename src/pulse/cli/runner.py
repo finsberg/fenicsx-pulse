@@ -8,15 +8,29 @@ Output folder layout (``conf.output.folder``)::
     results.h5             io4dolfinx: ``u`` (+ ``p`` if incompressible) every output.save_every
     loads.csv              t [s], every load [Pa], volume_<marker> [m^3] for cavity markers
     restart.h5             io4dolfinx: the ``mechanics_*`` state functions
-    restart.json           {"mechanics": {t, step, physics_hash, functions, problem}} of the
-                           latest checkpoint (``problem``: the problem's restart_metadata())
+    restart.json           {"mechanics": {t, step, mesh, physics_hash, functions, problem}} of
+                           the latest checkpoint (``mesh``: the mesh group of restart.h5 holding
+                           it; ``problem``: the problem's restart_metadata())
     output.log             log file (``output_all_cpus.log`` too when running on >1 rank)
 
-Both files are HDF5, written and read with io4dolfinx's h5py backend (:data:`IO_BACKEND`),
-named in every call: io4dolfinx 2.0 changed its default from adios2 to h5py, and neither
-reads the other's files. The h5py backend refuses a function written at a timestamp it already
-holds. So a restarted run never writes a ``results.h5`` timestamp ``<=`` the last one already
-there, and a checkpoint skips the functions ``restart.h5`` already holds at its time.
+The ``.h5`` files are HDF5, written and read with io4dolfinx's h5py backend
+(:data:`IO_BACKEND`), named in every call: io4dolfinx 2.0 changed its default from adios2 to
+h5py, and neither reads the other's files.
+
+Each build of the mesh writes under a mesh group of its own (see :func:`mesh_name`): a fresh run
+under io4dolfinx's default, :data:`MESH`, the k-th restart under ``mesh-<k>``. io4dolfinx stores
+a function's dofmap (and the mesh's cell permutations) once per mesh group, with its first write,
+and the values of every write in the writer's own dof numbering. A restart builds the mesh
+again, and that build can be partitioned and numbered differently (on another number of ranks
+always, on the same number often), so its values appended under the first build's group would
+be read back through the old dofmap: scrambled, without an error. Readers go through
+:func:`result_steps`, and a restore reads the mesh group ``restart.json`` names. A run that
+finishes gathers every group of both files into one, :data:`MESH` (:func:`merge_meshes`), so a
+finished run's files look like those of a run that was never restarted.
+
+The h5py backend refuses a function written at a timestamp it already holds. So a restarted run
+never writes a result at a time ``<=`` the last one already saved, and a checkpoint skips the
+functions its mesh group already holds at its time.
 """
 
 import csv
@@ -24,6 +38,7 @@ import datetime
 import json
 import logging
 import os
+import re
 import shutil
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -34,6 +49,7 @@ from typing import Any, Callable, Sequence
 from mpi4py import MPI
 
 import dolfinx
+import h5py
 import io4dolfinx
 import numpy as np
 
@@ -69,6 +85,8 @@ RUN_META = "run.json"
 LOADS = "loads.csv"
 PERFORMANCE = "performance.json"
 NAMESPACE = "mechanics"
+#: io4dolfinx's name for a mesh written without one: the mesh group a fresh run writes.
+MESH = "mesh"
 
 # Everything pulse writes into an output folder. --overwrite deletes exactly these and nothing
 # else, since the output folder may be the config's own directory.
@@ -77,6 +95,8 @@ _ARTIFACT_NAMES = (
     RESTART,
     RESTART_META,
     RUN_META,
+    f"{Path(RESULTS).stem}.merging.h5",  # merge_meshes' temporary files, if one was killed
+    f"{Path(RESTART).stem}.merging.h5",
     LOADS,
     PERFORMANCE,
     "config.resolved.toml",
@@ -138,16 +158,78 @@ def _remove_artifacts(folder: Path) -> None:
             p.unlink()
 
 
-def read_result_times(path: Path, comm, name: str = "u") -> np.ndarray:
-    """Sorted, unique timestamps of ``name`` in the io4dolfinx file ``path``."""
-    return np.unique(stored_times(path, comm, name))
+_MESH_GROUP = re.compile(rf"^{MESH}(-[1-9][0-9]*)?$")
 
 
-def stored_times(path: Path, comm, name: str) -> np.ndarray:
-    """Every timestamp of ``name`` in the io4dolfinx file ``path``, as stored.
+def mesh_name(index: int) -> str:
+    """The mesh group the ``index``-th restart writes; 0, a fresh run, writes :data:`MESH`.
 
-    None if the file does not hold ``name``, for which io4dolfinx raises ``KeyError``. Any other
-    failure propagates.
+    See the module docstring for why a restart never appends to an earlier build's group.
+    """
+    return MESH if index == 0 else f"{MESH}-{index}"
+
+
+def _mesh_index(name: str) -> int:
+    return 0 if name == MESH else int(name.removeprefix(f"{MESH}-"))
+
+
+def mesh_names(path: Path, comm) -> list[str]:
+    """The mesh groups (:func:`mesh_name`) of the io4dolfinx file ``path``, in the order they
+    were written, as rank 0 sees them; none if there is no such file.
+
+    io4dolfinx has no call that lists them, so they are read from the file's top-level groups,
+    which its h5py backend names after the meshes.
+    """
+
+    def local() -> list[str]:
+        if not path.exists():
+            return []
+        with h5py.File(path, "r") as f:
+            names = [name for name in f.keys() if _MESH_GROUP.match(name)]
+        return sorted(names, key=_mesh_index)
+
+    result: tuple[list[str], str | None] = ([], None)
+    if comm.rank == 0:
+        try:
+            result = (local(), None)
+        except Exception as e:  # noqa: BLE001 - raised on every rank below
+            result = ([], f"Cannot read the meshes in {path}: {e!r}")
+    names, error = comm.bcast(result, root=0)
+    if error is not None:
+        raise OSError(error)
+    return names
+
+
+def _next_mesh_index(folder: Path, comm) -> int:
+    """The index (:func:`mesh_name`) a restart in ``folder`` writes under: one past every mesh
+    group already in results.h5 and restart.h5. A restart killed before writing anything leaves
+    no group, and the next one reuses its index."""
+    used = [_mesh_index(m) for f in (RESULTS, RESTART) for m in mesh_names(folder / f, comm)]
+    return max(used, default=-1) + 1
+
+
+def result_steps(folder: Path, comm, name: str = "u") -> list[tuple[float, str]]:
+    """Every saved time of ``name`` in the output ``folder``'s results.h5, sorted, each with the
+    mesh group holding it (a later group wins, should two hold the same time)."""
+    path = folder / RESULTS
+    steps: dict[float, str] = {}
+    for mesh in mesh_names(path, comm):
+        for t in np.unique(stored_times(path, comm, name, mesh)):
+            steps[float(t)] = mesh
+    return sorted(steps.items())
+
+
+def read_result_times(folder: Path, comm, name: str = "u") -> np.ndarray:
+    """Sorted, unique saved times of ``name`` in the output ``folder``, over every mesh group."""
+    return np.array([t for t, _ in result_steps(folder, comm, name)], dtype=float)
+
+
+def stored_times(path: Path, comm, name: str, mesh: str = MESH) -> np.ndarray:
+    """Every timestamp of ``name`` under the mesh group ``mesh`` of the io4dolfinx file
+    ``path``, as stored.
+
+    Empty if that group does not hold ``name``: the h5py backend raises ``KeyError`` for a name
+    (or mesh) it never wrote, where adios2 returned no timestamps. Any other failure propagates.
     """
     try:
         times = io4dolfinx.read_timestamps(
@@ -155,10 +237,74 @@ def stored_times(path: Path, comm, name: str) -> np.ndarray:
             comm=comm,
             function_name=name,
             backend=IO_BACKEND,
+            mesh_name=mesh,
         )
     except KeyError:
         return np.zeros(0)
     return np.asarray(times, dtype=float)
+
+
+def merging_path(path: Path) -> Path:
+    """The temporary file :func:`merge_meshes` writes before it replaces ``path``."""
+    return path.with_name(f"{path.stem}.merging.h5")
+
+
+def merge_meshes(
+    path: Path,
+    comm,
+    function: Callable[[str], dolfinx.fem.Function],
+) -> bool:
+    """Gather every mesh group of the io4dolfinx file ``path`` into one, :data:`MESH`.
+
+    ``function(name)`` gives a Function on the current build of the mesh to read ``name`` into.
+    Every stored time of every function is read through the group that wrote it (a later group
+    wins a time two hold) and written, in this build's numbering, to :func:`merging_path`,
+    which then replaces ``path``. The values are only renumbered, so they stay bit for bit the
+    same. A merge killed partway leaves ``path`` as it was. Returns whether ``path`` had more
+    than one group to merge.
+    """
+    meshes = mesh_names(path, comm)
+    if len(meshes) <= 1:
+        return False
+    tmp = merging_path(path)
+    _on_rank0(comm, OSError, lambda: tmp.unlink(missing_ok=True))
+    names = sorted(
+        {
+            name
+            for mesh in meshes
+            for name in io4dolfinx.read_function_names(
+                path,
+                comm,
+                backend=IO_BACKEND,
+                mesh_name=mesh,
+            )
+        },
+    )
+    for name in names:
+        steps: dict[float, str] = {}
+        for mesh in meshes:
+            for t in np.unique(stored_times(path, comm, name, mesh)):
+                steps[float(t)] = mesh
+        f = function(name)
+        for t, mesh in sorted(steps.items()):
+            io4dolfinx.read_function(
+                path,
+                f,
+                time=t,
+                name=name,
+                backend=IO_BACKEND,
+                mesh_name=mesh,
+            )
+            io4dolfinx.write_function(
+                tmp,
+                f,
+                time=t,
+                name=name,
+                backend=IO_BACKEND,
+                on_input_mesh=True,
+            )
+    _on_rank0(comm, OSError, lambda: os.replace(tmp, path))
+    return True
 
 
 def _output_decision(conf: Config, restart: bool, overwrite: bool) -> tuple[str, str]:
@@ -394,6 +540,9 @@ class MechanicsSimulation:
     _last_saved: float = field(default=-np.inf, repr=False)
     _last_row: float = field(default=-np.inf, repr=False)
     _checkpoints: np.ndarray = field(default_factory=lambda: np.zeros(0), repr=False)
+    #: The mesh group of results.h5 and restart.h5 this build writes (see :func:`mesh_name`);
+    #: restore() starts a new one.
+    mesh: str = MESH
 
     def __post_init__(self) -> None:
         if isinstance(self.coupling, NoCoupling) and self.coupling.problem is None:
@@ -568,27 +717,27 @@ class MechanicsSimulation:
         tol = self._tol()
         if t > self._last_saved + tol:
             path = self.folder / RESULTS
-            io4dolfinx.write_function_on_input_mesh(
-                path,
-                self.problem.u,
-                time=t,
-                name="u",
-                backend=IO_BACKEND,
-            )
+            self._write(path, self.problem.u, t, "u")
             if self.problem.is_incompressible:
-                io4dolfinx.write_function_on_input_mesh(
-                    path,
-                    self.problem.p,
-                    time=t,
-                    name="p",
-                    backend=IO_BACKEND,
-                )
+                self._write(path, self.problem.p, t, "p")
             self._last_saved = t
         if t > self._last_row + tol:
             row = self.record(t)
             fields = self.csv_fields()
             _on_rank0(self.comm, OSError, lambda: _append_row(self.folder / LOADS, fields, row))
             self._last_row = t
+
+    def _write(self, path: Path, f: dolfinx.fem.Function, t: float, name: str) -> None:
+        """Write ``f`` at ``t`` to ``path``, under this build's mesh group (:func:`mesh_name`)."""
+        io4dolfinx.write_function(
+            path,
+            f,
+            time=t,
+            name=name,
+            backend=IO_BACKEND,
+            mesh_name=self.mesh,
+            on_input_mesh=True,
+        )
 
     def restart_functions(self) -> list[tuple[str, dolfinx.fem.Function]]:
         """The state a restart needs: the problem's ``mechanics_*`` functions, then each hook's."""
@@ -598,13 +747,12 @@ class MechanicsSimulation:
         return out
 
     def checkpoint(self) -> None:
-        """Write the state at ``t`` to restart.h5 and point restart.json at it.
+        """Write the state at ``t`` under this build's mesh group of restart.h5 and point
+        restart.json at it.
 
-        restart.h5 already holding a complete checkpoint at ``t`` (a run killed between the two
-        writes, restarted from an earlier checkpoint) only updates restart.json. A run killed
-        partway through writing restart.h5 left some of the functions at ``t``: those are
-        skipped, since io4dolfinx's h5py backend refuses a second write at a stored timestamp.
-        Either way the stored data is the same state.
+        A complete checkpoint at ``t`` already in that group only updates restart.json, and the
+        functions it already holds at ``t`` are skipped, since io4dolfinx's h5py backend refuses
+        a second write at a stored timestamp. Either way the stored data is the same state.
         """
         with self.monitor.track_time("checkpoint"):
             self._checkpoint()
@@ -614,23 +762,18 @@ class MechanicsSimulation:
         functions = self.restart_functions()
         tol = self._tol()
         exists = bool(np.any(np.abs(self._checkpoints - t) < tol))
+        path = self.folder / RESTART
         if not exists:
-            path = self.folder / RESTART
             for name, f in functions:
                 stored = self._stored_times(name) if path.exists() else np.zeros(0)
                 if np.any(np.abs(stored - t) < tol):
                     continue
-                io4dolfinx.write_function_on_input_mesh(
-                    path,
-                    f,
-                    time=t,
-                    name=name,
-                    backend=IO_BACKEND,
-                )
+                self._write(path, f, t, name)
         meta = {
             NAMESPACE: {
                 "t": t,
                 "step": self.step_index,
+                "mesh": self.mesh,
                 "physics_hash": physics_hash(self.conf),
                 "functions": [name for name, _ in functions],
                 "problem": self.problem.restart_metadata(),
@@ -647,7 +790,8 @@ class MechanicsSimulation:
         self._checkpoints = np.append(self._checkpoints, t)
 
     def _stored_times(self, name: str) -> np.ndarray:
-        return stored_times(self.folder / RESTART, self.comm, name)
+        """The times of ``name`` in the mesh group of restart.h5 this simulation writes."""
+        return stored_times(self.folder / RESTART, self.comm, name, self.mesh)
 
     def _restore_coupling(self, meta: dict[str, Any]) -> None:
         """Load the coupling's and the hooks' state of a checkpoint, after its Functions."""
@@ -677,7 +821,11 @@ class MechanicsSimulation:
             hook.load_state_dict(state)
 
     def restore(self) -> None:
-        """Load the latest checkpoint (restart.json) into the problem and set ``t``/``step``."""
+        """Load the latest checkpoint (restart.json) into the problem and set ``t``/``step``.
+
+        From here on this simulation writes a new mesh group (see :func:`mesh_name`): its mesh
+        may be numbered differently from the one that wrote the files already there.
+        """
         folder = self.folder
         meta = json.loads((folder / RESTART_META).read_text())[NAMESPACE]
         functions = self.restart_functions()
@@ -689,35 +837,40 @@ class MechanicsSimulation:
             )
         t = float(meta["t"])
         tol = self._tol()
-        stored = self._stored_times(names[0])
+        path = folder / RESTART
+        # pulse <= 0.13 did not name the mesh group: it wrote only MESH.
+        mesh = meta.get("mesh", MESH)
+        stored = stored_times(path, self.comm, names[0], mesh)
+        if stored.size == 0 and mesh != MESH:
+            # A run killed between merging restart.h5 (merge_meshes) and rewriting
+            # restart.json: the checkpoint is in MESH now.
+            mesh, stored = MESH, stored_times(path, self.comm, names[0], MESH)
         if stored.size == 0 or np.min(np.abs(stored - t)) >= tol:
             raise ConfigError(
-                f"Cannot restart: {folder / RESTART} has no checkpoint at t={t} s named by "
+                f"Cannot restart: {path} has no checkpoint at t={t} s named by "
                 f"{folder / RESTART_META} (stored: {sorted(set(stored.tolist()))})",
             )
         t_file = float(stored[np.argmin(np.abs(stored - t))])
         for name, f in functions:
             io4dolfinx.read_function(
-                folder / RESTART,
+                path,
                 f,
                 time=t_file,
                 name=name,
                 backend=IO_BACKEND,
+                mesh_name=mesh,
             )
             f.x.scatter_forward()
         # pulse 0.11.0's restart.json has no "problem" entry; its problems had no metadata.
         self.problem.load_restart_metadata(meta.get("problem", {}))
         self._restore_coupling(meta)
-        # Only checkpoints whose every function is present may be reused instead of rewritten.
-        complete = stored
-        for name in names[1:]:
-            times = self._stored_times(name)
-            complete = complete[[bool(np.any(np.abs(times - c) < tol)) for c in complete]]
-        self._checkpoints = complete
+        self.mesh = mesh_name(_next_mesh_index(folder, self.comm))
+        self._checkpoints = np.zeros(0)  # the new mesh group holds none yet
         self.t = t
         self.step_index = int(meta["step"])
-        if (folder / RESULTS).exists():
-            self._last_saved = float(read_result_times(folder / RESULTS, self.comm).max())
+        saved = result_steps(folder, self.comm)
+        if saved:
+            self._last_saved = saved[-1][0]
         fields = self.csv_fields()
         last_row = [-np.inf]
 
@@ -846,6 +999,12 @@ def _run(sim: MechanicsSimulation, comm, restart: bool) -> Path:
     conf = sim.conf
     folder = conf.output.folder
     _on_rank0(comm, OSError, lambda: dump_config(conf, folder / "config.resolved.toml"))
+
+    def remove_stale_merges() -> None:  # left by a run killed while merging (merge_meshes)
+        for name in (RESULTS, RESTART):
+            merging_path(folder / name).unlink(missing_ok=True)
+
+    _on_rank0(comm, OSError, remove_stale_merges)
     record: dict[str, Any] = {
         "pulse": pulse.__version__,
         "dolfinx": dolfinx.__version__,
@@ -857,6 +1016,7 @@ def _run(sim: MechanicsSimulation, comm, restart: bool) -> Path:
     _write_json(folder / RUN_META, record, comm)
     try:
         _time_loop(sim, restart)
+        _merge_outputs(sim)
     except Exception as e:
         record["status"] = "failed"
         record["error"] = str(e) if isinstance(e, ConfigError) else repr(e)
@@ -876,8 +1036,35 @@ def _run(sim: MechanicsSimulation, comm, restart: bool) -> Path:
     record["status"] = "finished"
     record["end"] = datetime.datetime.now().isoformat()
     _write_json(folder / RUN_META, record, comm)
-    logger.info(f"Simulation finished. Results in {folder / RESULTS}")
+    logger.info(f"Simulation finished. Results in {folder}")
     return folder
+
+
+def _merge_outputs(sim: MechanicsSimulation) -> None:
+    """Gather results.h5 and restart.h5 into one mesh group each (see :func:`merge_meshes`)
+    and point restart.json at the merged checkpoint."""
+    folder = sim.folder
+    comm = sim.comm
+    results = {"u": sim.problem.u.function_space}
+    if sim.problem.is_incompressible:
+        results["p"] = sim.problem.p.function_space
+    checkpoints = {name: f.function_space for name, f in sim.restart_functions()}
+
+    def function(spaces: dict[str, Any], path: Path) -> Callable[[str], dolfinx.fem.Function]:
+        def make(name: str) -> dolfinx.fem.Function:
+            if name not in spaces:
+                raise SolverFailure(f"Cannot merge {path}: unexpected function {name!r}")
+            return dolfinx.fem.Function(spaces[name])
+
+        return make
+
+    merge_meshes(folder / RESULTS, comm, function(results, folder / RESULTS))
+    merged = merge_meshes(folder / RESTART, comm, function(checkpoints, folder / RESTART))
+    if merged and (folder / RESTART_META).exists():
+        data = json.loads((folder / RESTART_META).read_text())
+        data[NAMESPACE]["mesh"] = MESH
+        _write_json(folder / RESTART_META, data, comm)
+    sim.mesh = MESH
 
 
 def _time_loop(sim: MechanicsSimulation, restart: bool) -> None:

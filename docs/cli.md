@@ -316,7 +316,7 @@ output/
   results.h5               # io4dolfinx: u (+ p if incompressible), every output.save_every
   loads.csv                 # t [s], every load [Pa], volume_<marker> [m^3] for cavity markers
   restart.h5                 # io4dolfinx: the mechanics_* state functions
-  restart.json                # the latest complete checkpoint's time/step and a physics hash
+  restart.json                # the latest complete checkpoint's time/step, the mesh group of restart.h5 holding it, and a physics hash
   performance.json             # timing summary (only with output.performance = true)
   post/                         # written by `pulse post`, see below
 ```
@@ -328,7 +328,7 @@ marker (`ENDO`, `LV`, `RV`) that carries a pressure load — summed over MPI ran
 
 `pulse run` never writes VTX itself — only the io4dolfinx files above, which are HDF5, written
 with io4dolfinx's h5py backend whatever its default (`pulse.cli.runner.IO_BACKEND`). `pulse post config.toml`
-reads `results.h5` (which can happen later, on any number of ranks, independent of how many ranks
+reads every mesh group of `results.h5` (which can happen later, on any number of ranks, independent of how many ranks
 the run itself used) and writes into `post/`. The config given to `pulse post` must describe the
 same physics as the run that wrote `results.h5` — the same check as for `--restart` (below),
 against the hash in `restart.json`, or, if the run stopped before writing its first checkpoint,
@@ -370,10 +370,22 @@ by hand) is refused by default — `pulse` never silently deletes anything:
   Restarting on a **different number of MPI ranks** than the original run is allowed. If the run
   stopped before its first checkpoint there is no `restart.json` yet, and both `--restart` and a
   plain rerun are refused with a message saying so — use `--overwrite` to start over.
-- A restart never rewrites a `results.h5` timestamp that's already there: io4dolfinx's h5py
-  backend refuses a second write at a stored timestamp, so the runner skips it. Likewise, a
-  checkpoint skips the functions `restart.h5` already holds at its time, which a run killed
-  partway through writing that checkpoint leaves behind.
+- A restart writes `results.h5` and `restart.h5` under a **mesh group of its own**: the first run
+  writes io4dolfinx's default group `mesh`, the k-th restart `mesh-<k>`, and `restart.json` names
+  the group holding its checkpoint. io4dolfinx stores a function's dofmap once per group and the
+  values of every write in the writer's own numbering of the mesh, and a restart builds the mesh
+  again -- partitioned and numbered differently on another number of ranks, and often on the
+  same number too. Appended to the first run's group, its values would be read back scrambled,
+  without an error. When the run **finishes**, `pulse run` gathers every group of both files into
+  `mesh` (writing `results.merging.h5`/`restart.merging.h5` and then replacing the originals; the
+  values are only renumbered), so a finished run's files look like those of a run that was never
+  restarted. A run killed before it finishes -- by a wall time, say -- keeps several groups
+  until a later `--restart` finishes. `pulse post` reads every group, as does
+  `pulse.cli.runner.result_steps(folder, comm)`, which lists every saved time with the group
+  holding it; read `results.h5` yourself with `io4dolfinx.read_function(..., mesh_name=...)`
+  if it has more than one.
+- A restart never writes a result at a time already saved: io4dolfinx's h5py backend refuses a
+  second write at a stored timestamp, so the runner skips it.
 
 ## Newton failures
 
@@ -697,7 +709,7 @@ comment documents the deviation — summarized here:
 | `biv_ellipsoid` | `demo/geometries/biv_ellipsoid.py` | `fenicsx-ldrb` | Fibres come from `cardiac_geometries`' `create_fibers` (60/-60, `P_2`) instead of the demo's explicit `ldrb` call with zero sheet angles. |
 | `ukb_bcs` | `demo/boundary_conditions/ukb_bcs.py` | `ukb-atlas`, `fenicsx-ldrb` | Pressures and Ta are tables instead of the demo's explicit Python loop; needs network access on first run (atlas download, cached afterwards). |
 | `cylinder_bestel` | `demo/geometries/cylinder.py` | `circulation`, `scipy` | 100 quasi-static steps of 10 ms to `t = 1.0 s`; the demo's regional stress/strain plots are replaced by `pulse post`'s derived fields. |
-| `bestel_lv` | `demo/time_dependent/time_dependent_bestel_lv.py` | `circulation`, `scipy` | 1000 steps of 1 ms to `t = 1.0 s`, saved every 10 ms; the load trajectory leads the demo's by about 1-2 steps (the CLI evaluates and labels loads at each step's end time, not its start). |
+| `bestel_lv` | `demo/time_dependent/time_dependent_bestel_lv.py` | `circulation`, `scipy` | Saved every 10 ms (the demo writes every step). |
 | `bestel_biv` | `demo/time_dependent/time_dependent_bestel_biv.py` | `circulation`, `scipy`, `fenicsx-ldrb` | cardiac-geometriesx's BiV ellipsoid with its own LDRB fibres instead of the benchmark's mesh and fibres, which the demo downloads; saved every 10 ms. |
 
 ## See also
