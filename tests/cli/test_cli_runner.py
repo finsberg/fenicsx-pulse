@@ -36,7 +36,7 @@ def test_run_writes_results_and_metadata(tmp_path):
     assert (out / RESULTS).exists()
     assert json.loads((out / RUN_META).read_text())["status"] == "finished"
     assert (out / "config.resolved.toml").exists()
-    times = read_result_times(out / RESULTS, MPI.COMM_WORLD)
+    times = read_result_times(out, MPI.COMM_WORLD)
     np.testing.assert_allclose(times, [0.0, 0.1, 0.2, 0.3])
     rows = _rows(out)
     assert [float(r["t"]) for r in rows] == pytest.approx([0.0, 0.1, 0.2, 0.3])
@@ -265,7 +265,7 @@ def test_step_api_doc_snippet_runs_in_a_fresh_directory(tmp_path, monkeypatch):
     namespace: dict = {}
     exec(_doc_snippet("## Using pulse from Python"), namespace)
     out = tmp_path / "fresh" / "output"
-    np.testing.assert_allclose(read_result_times(out / RESULTS, MPI.COMM_WORLD), [0.1, 0.2, 0.3])
+    np.testing.assert_allclose(read_result_times(out, MPI.COMM_WORLD), [0.1, 0.2, 0.3])
     assert (out / "restart.json").is_file()
     assert isinstance(namespace["sim"].geo.geometry, pulse.HeartGeometry)  # as documented
 
