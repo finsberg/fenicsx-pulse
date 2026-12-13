@@ -31,7 +31,7 @@ cli = [
     "pydantic-pint",
     "toml",
     "cardiac-geometriesx>=0.24.0",
-    "io4dolfinx[h5py]",
+    "io4dolfinx[h5py]>=2.3",
 ]
 test = [
     "pytest",
@@ -55,7 +55,7 @@ demo = [
     "fenicsx-ldrb",
     "circulation",
     "gotranx",
-    "io4dolfinx[h5py]",
+    "io4dolfinx[h5py]>=2.3",
     "scipy",
     # The demos use its marker names (LV_ENDO, RV_ENDO), and cardiac-geometriesx
     # 0.18 passes it --refine, which 2.0 does not have.
@@ -140,6 +140,8 @@ exclude = [
 module = [
     "scifem",
     "scifem.*",
+    "h5py",
+    "h5py.*",
     "cardiac_geometries",
     "cardiac_geometries.*",
     "gotranx",

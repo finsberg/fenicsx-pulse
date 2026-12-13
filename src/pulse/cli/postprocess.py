@@ -98,15 +98,30 @@ def _interpolation_points(V):
     return points() if callable(points) else points
 
 
-#: The saved times and the results file holding each, from :func:`result_steps`.
-Steps = list[tuple[float, Path]]
+#: The saved times and the mesh group of results.h5 holding each, from :func:`result_steps`.
+Steps = list[tuple[float, str]]
 
 
-def _read_step(sim: MechanicsSimulation, path: Path, t: float) -> None:
-    io4dolfinx.read_function(path, sim.problem.u, time=t, name="u", backend=IO_BACKEND)
+def _read_step(sim: MechanicsSimulation, t: float, mesh: str) -> None:
+    path = sim.folder / RESULTS
+    io4dolfinx.read_function(
+        path,
+        sim.problem.u,
+        time=t,
+        name="u",
+        backend=IO_BACKEND,
+        mesh_name=mesh,
+    )
     sim.problem.u.x.scatter_forward()
     if sim.problem.is_incompressible:
-        io4dolfinx.read_function(path, sim.problem.p, time=t, name="p", backend=IO_BACKEND)
+        io4dolfinx.read_function(
+            path,
+            sim.problem.p,
+            time=t,
+            name="p",
+            backend=IO_BACKEND,
+            mesh_name=mesh,
+        )
         sim.problem.p.x.scatter_forward()
     sim.loads.update(float(t))
 
@@ -114,8 +129,8 @@ def _read_step(sim: MechanicsSimulation, path: Path, t: float) -> None:
 def _write_vtx(sim: MechanicsSimulation, steps: Steps, post: Path) -> None:
     out = post / "displacement.bp"
     with dolfinx.io.VTXWriter(sim.comm, out, [sim.problem.u], engine="BP4") as vtx:
-        for t, path in steps:
-            _read_step(sim, path, t)
+        for t, mesh in steps:
+            _read_step(sim, t, mesh)
             vtx.write(float(t))
     logger.info(f"VTX output for ParaView written to {out}")
 
@@ -142,8 +157,8 @@ def _write_fields(sim: MechanicsSimulation, steps: Steps, post: Path) -> None:
     functions = {n: dolfinx.fem.Function(V, name=n) for n in exprs}
     out = post / "fields.bp"
     with dolfinx.io.VTXWriter(mesh.comm, out, list(functions.values()), engine="BP4") as vtx:
-        for t, path in steps:
-            _read_step(sim, path, t)
+        for t, group in steps:
+            _read_step(sim, t, group)
             for n, expr in compiled.items():
                 functions[n].interpolate(expr)
             vtx.write(float(t))
@@ -199,8 +214,8 @@ def _write_points(sim: MechanicsSimulation, steps: Steps, post: Path) -> None:
     points = _probe_points(sim)
     _evaluate(sim.problem.u, points)  # fail before reading every step if a point is outside
     rows = []
-    for t, path in steps:
-        _read_step(sim, path, t)
+    for t, mesh in steps:
+        _read_step(sim, t, mesh)
         values = _evaluate(sim.problem.u, points)
         row = {"t": float(t)}
         for name, (ux, uy, uz) in values.items():
