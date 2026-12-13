@@ -11,6 +11,7 @@ import pytest
 from cli_helpers import (
     CYCLE_CAVITY,
     WINDKESSEL,
+    in_input_order,
     lv_sections,
     ode_section,
     write_cfg,
@@ -75,7 +76,7 @@ def test_coupled_run_writes_cavity_columns(tmp_path, lv_folder, style):
 def _final_state(conf):
     sim = build_simulation(conf)
     sim.restore()
-    return {name: f.x.array.copy() for name, f in sim.restart_functions()}
+    return {name: in_input_order(f) for name, f in sim.restart_functions()}
 
 
 @pytest.mark.parametrize("style", ["cycle", "split", "monolithic"])
