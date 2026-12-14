@@ -1,0 +1,6 @@
+# Outputs of the demos and of media.py
+results-*/
+lv-geometry-*/
+biv-geometry-*/
+results_summary.json
+__pycache__/

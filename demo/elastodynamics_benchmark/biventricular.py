@@ -1,6 +1,6 @@
-# # BiV ellipsoid with time dependent pressure and activation - Benchmark
+# # Biventricular geometry
 #
-# This example is very similar to the [LV example](time_dependent_bestel_lv.py), only that we now will use a biventricular geometry, meaning that there are two different pressure boundary conditions, one for the left ventricle and one for the right ventricle. We will also use different parameters for the Bestel pressure model for the left and right ventricle.
+# This example is very similar to the [LV example](lv_ellipsoid.py), only that we now will use a biventricular geometry, meaning that there are two different pressure boundary conditions, one for the left ventricle and one for the right ventricle. We will also use different parameters for the Bestel pressure model for the left and right ventricle.
 #
 # ## Background
 # This example implements the second benchmark, the biventricular one, of {cite}`arostica2025software` (Section 4 of the paper).
@@ -25,7 +25,21 @@
 # \end{aligned}
 # $$
 #
-# The reader is referred to the [LV example](time_dependent_bestel_lv.py) for a detailed description of the mathematical models and equations used.
+# The reader is referred to the [LV example](lv_ellipsoid.py) for a detailed description of the mathematical models and equations used.
+#
+# This demo runs on the coarse mesh by default. Choose the fine one with the environment variable `PULSE_BIV_MESH=fine`, and run in parallel, for example
+#
+# ```bash
+# PULSE_BIV_MESH=fine mpirun -n 14 python3 biventricular.py
+# ```
+#
+# The fine mesh needs a lot of memory: MUMPS's LU factorization of its first Newton step takes about 17 GB in total (on 6 processes, by MUMPS's own estimate). With less memory, MUMPS can keep the factors on disk (out of core), which needs about 7 GB and costs 40 to 45 s per time step on 12 processes. PETSc reads the options from the environment, for example
+#
+# ```bash
+# export MUMPS_OOC_TMPDIR=/path/to/scratch
+# export PETSC_OPTIONS="-pulse_problem_mat_mumps_icntl_22 1 -pulse_problem_mat_mumps_icntl_28 2 -pulse_problem_mat_mumps_icntl_29 1"
+# PULSE_BIV_MESH=fine mpirun -n 12 python3 biventricular.py
+# ```
 
 from pathlib import Path
 import logging
@@ -39,18 +53,20 @@ import basix.ufl
 import dolfinx
 import h5py
 import io4dolfinx
-import scifem
 from scipy.integrate import solve_ivp
 import circulation.bestel
 import pulse
+
+# and two modules next to this demo: one to compare with the benchmark's results, and one to record the displacement for a video
+
+import comparison
+import media
 
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("pulse")
 comm = MPI.COMM_WORLD
 
-outdir = Path("time-dependent-bestel-biv")
-outdir.mkdir(parents=True, exist_ok=True)
 
 # ## Geometry and fibers
 #
@@ -63,12 +79,14 @@ outdir.mkdir(parents=True, exist_ok=True)
 
 mesh_name = os.getenv("PULSE_BIV_MESH", "coarse")
 assert mesh_name in ("coarse", "fine"), mesh_name
+outdir = Path(f"results-biv-{mesh_name}")
+outdir.mkdir(parents=True, exist_ok=True)
 toolkit = (
     "https://raw.githubusercontent.com/Reidmen/cardiac_benchmark_toolkit/"
     "e8d47553cfc83eb274eba3e177de33148e7f441c/data/"
     f"biv_mesh_and_fibers_{mesh_name}_p2"
 )
-geodir = outdir / f"geometry_{mesh_name}"
+geodir = Path(f"biv-geometry-{mesh_name}")
 files = {
     "mesh": "bi_ventricular.h5",
     "fiber": "fibers/h5_format/bi_ventricular_fiber.h5",
@@ -359,9 +377,11 @@ def volume(form):
 
 # The benchmark compares the displacement at three points (Section 4.4 of the paper). None of them is a node of the mesh, so we evaluate the displacement there
 
-points = {"p0": (0.025, 0.03, 0.0), "p1": (0.0, 0.03, 0.0), "p2": (0.025, 0.0, 0.072)}
-point_array = np.array(list(points.values()))
-displacements = []
+points = comparison.PointRecorder(problem.u, comparison.POINTS["biv"])
+
+# and every cell every 10 ms, for a video that shows the walls cut along the long axis
+
+frames = media.SurfaceRecorder(problem.u, every=10, volume=True)
 
 lv_volumes = []
 rv_volumes = []
@@ -370,12 +390,15 @@ for i, (tai, plv, prv, ti) in enumerate(zip(activation, lv_pressure, rv_pressure
     traction_lv.assign(plv)
     traction_rv.assign(prv)
     Ta.assign(tai)
-    problem.solve()
+    converged = problem.solve()
+    if not converged:
+        raise RuntimeError(f"Newton did not converge at t = {ti:.3f} s")
     vtx.write(ti)
+    points.record(ti)
+    frames.record(ti, i + 1)
 
     lv_volumes.append(volume(lv_volume_form))
     rv_volumes.append(volume(rv_volume_form))
-    displacements.append(scifem.evaluate_function(problem.u, point_array).reshape(-1, 3))
 
     if comm.rank == 0:
         fig, ax = plt.subplots(4, 1, figsize=(10, 10))
@@ -392,37 +415,34 @@ for i, (tai, plv, prv, ti) in enumerate(zip(activation, lv_pressure, rv_pressure
 
         for a in ax:
             a.legend()
-        fig.savefig(outdir / "biv_ellipsoid_time_dependent_bestel.png")
+        fig.savefig(outdir / "pressure_volume.png")
         plt.close(fig)
 
     if os.getenv("CI") and i > 2:
         # Early stopping for CI
         break
 
-# Finally we plot the displacement at the three points over time
+# Finally we compare the displacement at the three points with the participants' results: the grey band spans the smallest to the largest value over the codes, the grey line is their median
 
-n = len(displacements)
 if comm.rank == 0:
-    u_points = np.array(displacements)
-    np.savez(
-        outdir / f"points_{mesh_name}.npz",
-        time=times[:n],
-        **{name: u_points[:, k] for k, name in enumerate(points)},
+    points.save(outdir / "points.npz")
+    comparison.plot_comparison(
+        f"biv_{mesh_name}", np.array(points.time), points.displacement(), outdir / "comparison.png",
+        title=f"BiV, {mesh_name} mesh",
     )
-    fig, ax = plt.subplots(3, 3, sharex=True, figsize=(12, 9))
-    for k, name in enumerate(points):
-        for c, component in enumerate("xyz"):
-            ax[c, k].plot(times[:n], u_points[:, k, c] * 1e3)
-            ax[c, k].set_ylabel(f"$u_{component}$ (mm)")
-        ax[0, k].set_title(f"{name} = {points[name]} m")
-    for a in ax[-1]:
-        a.set_xlabel("Time (s)")
-    fig.tight_layout()
-    fig.savefig(outdir / "displacement_points.png")
-    plt.close(fig)
+    for key, value in comparison.compare(f"biv_{mesh_name}", np.array(points.time), points.displacement()).items():
+        logger.info(
+            f"{key}: at most {value['max_outside_m'] * 1e3:.3f} mm outside the codes' band "
+            f"(at most {value['max_band_width_m'] * 1e3:.3f} mm wide)",
+        )
+frames.save(outdir / "volume.npz")
 
+# ![comparison](../../_static/benchmark_biv_fine.png)
+#
+# This is the result of a complete run on the fine mesh, against the participants' range. The [overview](README.md) has both meshes, and the videos.
+#
 # <video width="720" controls loop autoplay muted>
-#   <source src="../../_static/time_dependent_bestel_biv.mp4" type="video/mp4">
+#   <source src="../../_static/benchmark_biv_fine.mp4" type="video/mp4">
 #   <p>Video showing the motion of the BiV.</p>
 # </video>
 #

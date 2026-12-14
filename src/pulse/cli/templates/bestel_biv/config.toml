@@ -1,4 +1,4 @@
-# Transcribes demo/time_dependent/time_dependent_bestel_biv.py (dynamic BiV, Bestel P and Ta),
+# Transcribes demo/elastodynamics_benchmark/biventricular.py (dynamic BiV, Bestel P and Ta),
 # the biventricular benchmark of Arostica et al. (2025), in everything but the geometry and fibres.
 #
 # Deviations from the demo:
