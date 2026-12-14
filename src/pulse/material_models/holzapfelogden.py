@@ -7,7 +7,7 @@ import dolfinx
 import numpy as np
 import ufl
 
-from .. import exceptions, functions, invariants
+from .. import exceptions, functions, invariants, kinematics
 from ..material_model import HyperElasticMaterial
 from ..units import Variable
 
@@ -74,6 +74,11 @@ class HolzapfelOgden(HyperElasticMaterial):
     use_heaviside: bool
         Use heaviside function when computing anisotropic contribution,
         by default True
+    isochoric_anisotropic: bool
+        Whether the fibre and sheet invariants :math:`I_{4f}`, :math:`I_{4s}` and
+        :math:`I_{8fs}` are taken of the isochoric :math:`\bar{\mathbf{C}}` in a
+        compressible model, as :math:`I_1` is, by default True. With False they are
+        taken of the full :math:`\mathbf{C}`, as in :cite:`arostica2025software`.
     switch_steepness: float | None
         If given, the steepness :math:`k > 0` of a sigmoid that replaces the
         Heaviside function, :math:`\mathcal{H}(x) \approx 1 / (1 + e^{-k x})`, as in
@@ -129,6 +134,7 @@ class HolzapfelOgden(HyperElasticMaterial):
     use_subplus: bool = field(default=True, repr=False)
     use_heaviside: bool = field(default=True, repr=False)
     switch_steepness: float | None = field(default=None, repr=False)
+    isochoric_anisotropic: bool = field(default=True, repr=False)
 
     _W1_func: Invariant = field(
         init=False,
@@ -379,6 +385,24 @@ class HolzapfelOgden(HyperElasticMaterial):
         I4s = self._I4s(C)
         I8fs = self._I8fs(C)
         return self._W1(I1) + self._W4f(I4f) + self._W4s(I4s) + self._W8fs(I8fs)
+
+    def isochoric_strain_energy(self, C: ufl.core.expr.Expr) -> ufl.core.expr.Expr:
+        r"""Strain energy density of the isochoric part of the deformation
+
+        With ``isochoric_anisotropic`` (the default) every invariant is taken of
+        :math:`\bar{\mathbf{C}} = J^{-2/3}\mathbf{C}`. Without it only :math:`I_1` is,
+        and :math:`I_{4f}`, :math:`I_{4s}` and :math:`I_{8fs}` are taken of
+        :math:`\mathbf{C}`, as in :cite:`arostica2025software`.
+        """
+        Cdev = kinematics.Cdev(C)
+        if self.isochoric_anisotropic:
+            return self.strain_energy(Cdev)
+        return (
+            self._W1(invariants.I1(Cdev))
+            + self._W4f(self._I4f(C))
+            + self._W4s(self._I4s(C))
+            + self._W8fs(self._I8fs(C))
+        )
 
     def __str__(self) -> str:
         return (
