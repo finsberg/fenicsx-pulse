@@ -16,10 +16,18 @@ Invariant = typing.Callable[[ufl.core.expr.Expr], ufl.core.expr.Expr]
 logger = logging.getLogger(__name__)
 
 
-def heaviside(x: ufl.core.expr.Expr, use_heaviside: bool) -> ufl.core.expr.Expr:
-    if use_heaviside:
-        return functions.heaviside(x)
-    return ufl.as_ufl(1.0)
+def heaviside(
+    x: ufl.core.expr.Expr,
+    use_heaviside: bool,
+    steepness: float | None = None,
+) -> ufl.core.expr.Expr:
+    """The switch on the fibre and sheet terms: the Heaviside function of ``x``, or with
+    ``steepness`` :math:`k` the sigmoid :math:`1 / (1 + e^{-k x})`, or 1 without a switch."""
+    if not use_heaviside:
+        return ufl.as_ufl(1.0)
+    if steepness is not None:
+        return 1.0 / (1.0 + ufl.exp(-steepness * x))
+    return functions.heaviside(x)
 
 
 class HolzapfelOgdenParameters(typing.TypedDict):
@@ -66,6 +74,11 @@ class HolzapfelOgden(HyperElasticMaterial):
     use_heaviside: bool
         Use heaviside function when computing anisotropic contribution,
         by default True
+    switch_steepness: float | None
+        If given, the steepness :math:`k > 0` of a sigmoid that replaces the
+        Heaviside function, :math:`\mathcal{H}(x) \approx 1 / (1 + e^{-k x})`, as in
+        :cite:`arostica2025software` (:math:`k = 100`, with ``use_subplus=False``).
+        By default None, the Heaviside function.
 
     Notes
     -----
@@ -95,7 +108,11 @@ class HolzapfelOgden(HyperElasticMaterial):
             0, & \text{if $x \leq 0$}
         \end{cases}
 
-    is the Heaviside function.
+    is the Heaviside function. With ``switch_steepness`` :math:`k`, the
+    Heaviside function is replaced by the smooth switch
+
+    .. math::
+        \mathcal{H}(x) \approx \frac{1}{1 + e^{-k x}}.
 
     """
 
@@ -111,6 +128,7 @@ class HolzapfelOgden(HyperElasticMaterial):
     b_fs: Variable = field(default_factory=lambda: Variable(0.0, "dimensionless"))
     use_subplus: bool = field(default=True, repr=False)
     use_heaviside: bool = field(default=True, repr=False)
+    switch_steepness: float | None = field(default=None, repr=False)
 
     _W1_func: Invariant = field(
         init=False,
@@ -160,6 +178,17 @@ class HolzapfelOgden(HyperElasticMaterial):
                 raise exceptions.InvalidRangeError(
                     name=attr,
                     expected_range=(0.0, np.inf),
+                )
+
+        if self.switch_steepness is not None:
+            if not self.use_heaviside:
+                raise ValueError(
+                    "switch_steepness smooths the switch on the fibre and sheet terms, "
+                    "so it needs use_heaviside=True",
+                )
+            if not self.switch_steepness > 0:
+                raise ValueError(
+                    f"switch_steepness must be positive, got {self.switch_steepness}",
                 )
 
         if self.f0 is not None:
@@ -228,13 +257,21 @@ class HolzapfelOgden(HyperElasticMaterial):
             if exceptions.check_value_greater_than(b.value, 1e-10):
                 return lambda I4: (
                     (a.to_base_units() / (2.0 * b.to_base_units()))
-                    * heaviside(I4 - 1, use_heaviside=self.use_heaviside)
+                    * heaviside(
+                        I4 - 1,
+                        use_heaviside=self.use_heaviside,
+                        steepness=self.switch_steepness,
+                    )
                     * (ufl.exp(b.to_base_units() * subplus(I4 - 1) ** 2) - 1.0)
                 )
             else:
                 return lambda I4: (
                     (a.to_base_units() / 2.0)
-                    * heaviside(I4 - 1, use_heaviside=self.use_heaviside)
+                    * heaviside(
+                        I4 - 1,
+                        use_heaviside=self.use_heaviside,
+                        steepness=self.switch_steepness,
+                    )
                     * subplus(I4 - 1) ** 2
                 )
         else:
