@@ -115,10 +115,7 @@ def _run_volume_ramp(problem, geometry, Volume, volumes):
         Volume.value = target
         converged = problem.solve()
         assert converged
-    return geometry.mesh.comm.allreduce(
-        geometry.volume("ENDO", u=problem.u),
-        op=MPI.SUM,
-    )
+    return geometry.volume("ENDO", u=problem.u)
 
 
 def test_dynamic_cavity_constraint_matches_true_configuration(ventricle, fixed_base):
@@ -129,7 +126,7 @@ def test_dynamic_cavity_constraint_matches_true_configuration(ventricle, fixed_b
     model = _cardiac_model(mesh, comp_model)
 
     bcs = pulse.BoundaryConditions(dirichlet=(dirichlet_bc,))
-    initial_volume = mesh.comm.allreduce(geometry.volume("ENDO"), op=MPI.SUM)
+    initial_volume = geometry.volume("ENDO")
     Volume = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(initial_volume))
     cavity = pulse.problem.Cavity(marker="ENDO", volume=Volume)
 
@@ -191,7 +188,7 @@ def test_dynamic_incompressibility_constraint_matches_static_reference(ventricle
     target_volumes_factor = np.array([1.02, 1.08])
 
     dynamic_bcs = pulse.BoundaryConditions(dirichlet=(dirichlet_bc,))
-    initial_volume = mesh.comm.allreduce(geometry.volume("ENDO"), op=MPI.SUM)
+    initial_volume = geometry.volume("ENDO")
     Volume = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(initial_volume))
     cavity = pulse.problem.Cavity(marker="ENDO", volume=Volume)
     parameters = {

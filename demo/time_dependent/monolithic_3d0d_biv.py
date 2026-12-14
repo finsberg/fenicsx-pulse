@@ -175,7 +175,7 @@ if abs(up[0]) < 0.99:
     )
 
 EDV = {
-    chamber: comm.allreduce(geometry.volume(chamber), op=MPI.SUM) for chamber in ("LV", "RV")
+    chamber: geometry.volume(chamber) for chamber in ("LV", "RV")
 }
 logger.info(f"Mesh end-diastolic volumes: LV {EDV['LV'] / mL:.1f} mL, RV {EDV['RV'] / mL:.1f} mL")
 
@@ -323,7 +323,7 @@ f0 = pulse.utils.map_vector_field(f=geo.f0, u=u_pre, normalize=True, name="f0_un
 s0 = pulse.utils.map_vector_field(f=geo.s0, u=u_pre, normalize=True, name="s0_unloaded")
 geometry.deform(u_pre)
 
-unloaded = {c: comm.allreduce(geometry.volume(c), op=MPI.SUM) for c in ("LV", "RV")}
+unloaded = {c: geometry.volume(c) for c in ("LV", "RV")}
 logger.info(f"Unloaded volumes: LV {unloaded['LV'] / mL:.1f} mL, RV {unloaded['RV'] / mL:.1f} mL")
 
 # ## Inflation to end diastole
@@ -358,9 +358,9 @@ for fraction in np.linspace(0.0, 1.0, 20)[1:]:
 
 p_inflated = [float(p.x.array[0]) for p in inflation.cavity_pressures]
 logger.info(
-    f"Inflated to LV {comm.allreduce(geometry.volume('LV', u=inflation.u), op=MPI.SUM) / mL:.1f} mL "
+    f"Inflated to LV {geometry.volume('LV', u=inflation.u) / mL:.1f} mL "
     f"at {p_inflated[0] / mmHg:.1f} mmHg, "
-    f"RV {comm.allreduce(geometry.volume('RV', u=inflation.u), op=MPI.SUM) / mL:.1f} mL "
+    f"RV {geometry.volume('RV', u=inflation.u) / mL:.1f} mL "
     f"at {p_inflated[1] / mmHg:.1f} mmHg",
 )
 
@@ -457,7 +457,7 @@ for step in range(max_steps):
 
     worst = 0.0
     for i, chamber in enumerate(("LV", "RV")):
-        volume = comm.allreduce(geometry.volume(chamber, u=problem.u), op=MPI.SUM)
+        volume = geometry.volume(chamber, u=problem.u)
         state = float(problem.circulation_states[index[f"V_{chamber}"]].x.array[0]) * mL
         history[f"V_{chamber}"].append(state / mL)
         history[f"p_{chamber}"].append(float(problem.cavity_pressures[i].x.array[0]) / mmHg)

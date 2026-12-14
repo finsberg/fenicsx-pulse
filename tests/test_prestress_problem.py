@@ -114,7 +114,7 @@ def _pressure(geometry):
 
 
 def _volume(geometry, u=None):
-    return geometry.mesh.comm.allreduce(geometry.volume("ENDO", u=u), op=MPI.SUM)
+    return geometry.volume("ENDO", u=u)
 
 
 def _max(comm, array):

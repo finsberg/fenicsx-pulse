@@ -323,10 +323,10 @@ bcs = pulse.BoundaryConditions(robin=(robin_epi,), dirichlet=(sliding_base,))
 # this rank owns, so we sum it over the ranks.
 
 lv_volume = dolfinx.fem.Constant(
-    geometry.mesh, dolfinx.default_scalar_type(comm.allreduce(geometry.volume("LV"), op=MPI.SUM)),
+    geometry.mesh, dolfinx.default_scalar_type(geometry.volume("LV")),
 )
 rv_volume = dolfinx.fem.Constant(
-    geometry.mesh, dolfinx.default_scalar_type(comm.allreduce(geometry.volume("RV"), op=MPI.SUM)),
+    geometry.mesh, dolfinx.default_scalar_type(geometry.volume("RV")),
 )
 logger.info(
     f"Unloaded volumes: LV={float(lv_volume.value) / mL:.2f} mL, "

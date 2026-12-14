@@ -213,8 +213,8 @@ if abs(up[0]) < 0.99:
 
 # These are the volumes of the imaged, end-diastolic mesh.
 
-lvv_target = comm.allreduce(geometry.volume("LV"), op=MPI.SUM)
-rvv_target = comm.allreduce(geometry.volume("RV"), op=MPI.SUM)
+lvv_target = geometry.volume("LV")
+rvv_target = geometry.volume("RV")
 logger.info(
     f"ED Volumes: LV={lvv_target / mL:.2f} mL, RV={rvv_target / mL:.2f} mL",
 )
@@ -564,8 +564,8 @@ geometry.deform(u_pre)
 
 # Calculate unloaded volumes
 
-lvv_unloaded = comm.allreduce(geometry.volume("LV"), op=MPI.SUM)
-rvv_unloaded = comm.allreduce(geometry.volume("RV"), op=MPI.SUM)
+lvv_unloaded = geometry.volume("LV")
+rvv_unloaded = geometry.volume("RV")
 logger.info(
     f"Unloaded volumes: LV={lvv_unloaded / mL:.2f} mL, RV={rvv_unloaded / mL:.2f} mL",
 )
