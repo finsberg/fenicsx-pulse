@@ -1,11 +1,27 @@
-# # LV ellipsoid with time dependent pressure and activation - Benchmark
+# # LV ellipsoid
 #
-# In this example we will solve a time dependent mechanics problem for the left ventricle ellipsoid geometry.
+# In this example we will solve a time dependent mechanics problem for the left ventricle ellipsoid geometry: the first benchmark, the monoventricular one, of {cite}`arostica2025software` (Section 3 of the paper).
 #
 # ## Background
-# This example implements the Left Ventricle (LV) benchmark described in the paper {cite}`arostica2025software`.
 #
-# The benchmark provides a verification test for cardiac elastodynamics solvers, incorporating orthotropic passive material properties, time-dependent active stress, viscoelasticity, and dynamic boundary conditions.
+# The benchmark provides a verification test for cardiac elastodynamics solvers, incorporating orthotropic passive material properties, time-dependent active stress, viscoelasticity, and dynamic boundary conditions. It comes in six cases, which all share the geometry, fibers and boundary conditions:
+#
+# | Case | Paper | Pressure | Active stress | Material |
+# |---|---|---|---|---|
+# | `step0A` | Section 3.3.1 | none | $\sigma_0 = 1.5 \times 10^5$ Pa | Table 2 |
+# | `step0B` | Section 3.3.2 | Table 4 | none | Table 2 |
+# | `step1` | Section 3.4 | Table 4 | $\sigma_0 = 1.5 \times 10^5$ Pa | Table 2 |
+# | `step2A` | Section 3.5, Table 5 | Table 4 | $\sigma_0 = 2 \times 10^5$ Pa | $a, a_f, a_{fs}, a_s$ three times stiffer |
+# | `step2B` | Section 3.5, Table 5 | Table 4 | $\sigma_0 = 1 \times 10^5$ Pa | $a, a_f, a_{fs}, a_s$ five times stiffer |
+# | `step2C` | Section 3.5, Table 5 | Table 4 | $\sigma_0 = 2 \times 10^5$ Pa | $a, a_f, a_{fs}, a_s$ three times softer |
+#
+# Step 0 splits the active and the passive response, step 1 is the complete problem, and step 2 was run blinded by the participants. Each participating code reported the displacement at two points, $\mathbf{p}_0 = (0.025, 0.03, 0)$ m and $\mathbf{p}_1 = (0, 0.03, 0)$ m, which we compare with at the end. The [overview](README.md) shows the results of every case.
+#
+# This demo runs `step1` by default. Choose another case with the environment variable `PULSE_BENCHMARK_CASE`, and the mesh size with `PULSE_BENCHMARK_PSIZE` (in metres, default 0.03). To compare with the participants, run on the benchmark's mesh size in parallel, for example
+#
+# ```bash
+# PULSE_BENCHMARK_CASE=step2A PULSE_BENCHMARK_PSIZE=0.005 mpirun -n 14 python3 lv_ellipsoid.py
+# ```
 #
 # ## Mathematical Formulation
 #
@@ -52,11 +68,11 @@
 # with
 #
 # $$
-# \begin{align*}
-#   u_{i+1-\alpha_f} &= (1-\alpha_f)u_{i+1}-\alpha_f u_i, \\
-#   v_{i+1-\alpha_f} &= (1-\alpha_f)v_{i+1}-\alpha_f v_i, \\
-#   a_{i+1-\alpha_m} &= (1-\alpha_m)a_{i+1}-\alpha_m a_i,
-# \end{align*}
+# \begin{aligned}
+#   u_{i+1-\alpha_f} &= (1-\alpha_f)u_{i+1}+\alpha_f u_i, \\
+#   v_{i+1-\alpha_f} &= (1-\alpha_f)v_{i+1}+\alpha_f v_i, \\
+#   a_{i+1-\alpha_m} &= (1-\alpha_m)a_{i+1}+\alpha_m a_i,
+# \end{aligned}
 # $$
 #
 # $v_{i+1},a_{i+1}$ given by
@@ -72,10 +88,10 @@
 # and
 #
 # $$
-# \begin{align*}
+# \begin{aligned}
 # F_{i+1-\alpha_f} &= I + \nabla u_{i+1-\alpha_f}, \\
 # P_{i+1-\alpha_f} &= P(u_{i+1-\alpha_f}, v_{i+1-\alpha_f}).
-# \end{align*}
+# \end{aligned}
 # $$
 #
 # Different choices of the four parameters $\alpha_m, \alpha_f, \beta, \gamma$ yield
@@ -84,10 +100,10 @@
 # as well as conditions for stability and convergence. We have used the choice $\alpha_m =0.2, \alpha_f=0.4$, and
 #
 # $$
-# \begin{align*}
+# \begin{aligned}
 #   \gamma &= 1/2 + \alpha_f-\alpha_m ,\\
 #   \beta &= \frac{(\gamma + 1/2)^2}{4} .
-# \end{align*}
+# \end{aligned}
 # $$
 #
 # For this choice the solver converges through the time interval of interest, and the convergence is second order.
@@ -200,6 +216,11 @@ import cardiac_geometries
 import cardiac_geometries.geometry
 import pulse
 
+# and two modules next to this demo: one to compare with the benchmark's results, and one to record the surface for a video
+
+import comparison
+import media
+
 # Next we set up the logging and the MPI communicator
 
 logging.basicConfig(level=logging.INFO)
@@ -208,16 +229,41 @@ comm = MPI.COMM_WORLD
 
 # and create an output directory
 
-outdir = Path("time-dependent-bestel-lv")
+case = os.getenv("PULSE_BENCHMARK_CASE", "step1")
+psize = float(os.getenv("PULSE_BENCHMARK_PSIZE", "0.03"))
+outdir = Path(f"results-lv-{case}")
 outdir.mkdir(parents=True, exist_ok=True)
+
+# Each case is a choice of pressure, active stress and material (see the table above). The step-2 cases change the four stiffnesses $a, a_f, a_{fs}, a_s$ (Table 5 of the paper, in Pa) and the contractility $\sigma_0$
+
+cases = {
+    "step0A": {"pressure": False, "activation": True, "sigma_0": 1.5e5, "stiffness": None},
+    "step0B": {"pressure": True, "activation": False, "sigma_0": 1.5e5, "stiffness": None},
+    "step1": {"pressure": True, "activation": True, "sigma_0": 1.5e5, "stiffness": None},
+    "step2A": {
+        "pressure": True, "activation": True, "sigma_0": 2e5,
+        "stiffness": {"a": 177.0, "a_f": 55416.0, "a_fs": 648.0, "a_s": 7443.0},
+    },
+    "step2B": {
+        "pressure": True, "activation": True, "sigma_0": 1e5,
+        "stiffness": {"a": 295.0, "a_f": 92360.0, "a_fs": 1080.0, "a_s": 12405.0},
+    },
+    "step2C": {
+        "pressure": True, "activation": True, "sigma_0": 2e5,
+        "stiffness": {"a": 19.0, "a_f": 6157.0, "a_fs": 72.0, "a_s": 827.0},
+    },
+}
+assert case in cases, f"PULSE_BENCHMARK_CASE must be one of {list(cases)}, not {case!r}"
+setup = cases[case]
+logger.info(f"Benchmark case {case}, mesh size {psize} m")
 
 # Next we create the geometry, which is an ellipsoid with a fiber field varying from -60 degrees on the endocardium to 60 degrees on the epicardium, as in the benchmark, and interpolated into a Quadrature_6 function space.
 #
 # ```{note}
-# To keep the demo quick we use a coarse mesh (`psize_ref=0.03`). The benchmark's reference solutions were computed on a mesh of about 0.005 m, and on this problem the displacements are far from mesh converged at 0.03 m: at 0.4 s the $x$-displacement of the benchmark's point $p_0 = (0.025, 0.03, 0)$ m is about -23 mm at 0.03 m, -27 mm at 0.02 m, -30 mm at 0.01 m and -35 mm at 0.005 m, against the published range of -35.5 to -33.9 mm. Set `psize_ref=0.005` (and run in parallel) to compare with the published results.
+# To keep the demo quick it uses a coarse mesh by default (`psize_ref=0.03`). The benchmark's mesh has a size of 0.005 m, and on this problem the displacements are far from mesh converged at 0.03 m: in step 1, at 0.4 s, the $x$-displacement of $\mathbf{p}_0$ is about -23 mm at 0.03 m, -27 mm at 0.02 m, -30 mm at 0.01 m and -35 mm at 0.005 m, against the participants' range of -35.5 to -33.9 mm.
 # ```
 
-geodir = outdir / "geometry"
+geodir = Path(f"lv-geometry-psize{psize:g}")
 if not (geodir / "geometry.h5").exists():
     comm.barrier()
     cardiac_geometries.mesh.lv_ellipsoid(
@@ -228,7 +274,7 @@ if not (geodir / "geometry.h5").exists():
         r_short_epi=0.035,
         r_long_endo=0.09,
         r_long_epi=0.097,
-        psize_ref=0.03,
+        psize_ref=psize,
         mu_apex_endo=-math.pi,
         mu_base_endo=-math.acos(5 / 17),
         mu_apex_epi=-math.pi,
@@ -249,6 +295,9 @@ geometry = pulse.HeartGeometry.from_cardiac_geometries(geo, metadata={"quadratur
 # Next we create the material object using the class {py:class}`Holzapfel Ogden model <pulse.material_models.holzapfelogden.HolzapfelOgden>`
 
 material_params = pulse.HolzapfelOgden.orthotropic_parameters()
+if setup["stiffness"] is not None:
+    for name, value in setup["stiffness"].items():
+        material_params[name] = pulse.Variable(value, "Pa")
 material = pulse.HolzapfelOgden(f0=geo.f0, s0=geo.s0, **material_params)  # type: ignore
 print(material)
 
@@ -358,7 +407,9 @@ res = solve_ivp(
 # The pressure, in Pa
 pressure = res.y[0]
 
-activation_model = circulation.bestel.BestelActivation()
+activation_model = circulation.bestel.BestelActivation(
+    parameters={**circulation.bestel.BestelActivation.default_parameters(), "sigma_0": setup["sigma_0"]},
+)
 res = solve_ivp(
     activation_model,
     [0.0, times[-1]],
@@ -368,6 +419,13 @@ res = solve_ivp(
 )
 # The active tension, in Pa
 activation = res.y[0]
+
+# Step 0 drops one of the two loads
+
+if not setup["pressure"]:
+    pressure[:] = 0.0
+if not setup["activation"]:
+    activation[:] = 0.0
 
 # Let us also plot the profiles of the pressure and activation
 
@@ -393,6 +451,11 @@ volume_form = dolfinx.fem.form(
 initial_volume = geo.mesh.comm.allreduce(dolfinx.fem.assemble_scalar(volume_form))
 logger.info(f"Initial volume: {initial_volume}")
 
+# We record the displacement at the benchmark's points every step, and the surface every 10 ms for a video
+
+points = comparison.PointRecorder(problem.u, comparison.POINTS["lv"])
+surface = media.SurfaceRecorder(problem.u, every=10)
+
 # and then loop over the time steps and solve the problem for each time step
 
 volumes = []
@@ -400,8 +463,12 @@ for i, (tai, pi, ti) in enumerate(zip(activation, pressure, times)):
     logger.info(f"Solving for time {ti}, activation {tai}, pressure {pi}")
     traction.assign(pi)
     Ta.assign(tai)
-    problem.solve()
+    converged = problem.solve()
+    if not converged:
+        raise RuntimeError(f"Newton did not converge at t = {ti:.3f} s")
     vtx.write(ti)
+    points.record(ti)
+    surface.record(ti, i + 1)
 
     volumes.append(geo.mesh.comm.allreduce(dolfinx.fem.assemble_scalar(volume_form)))
 
@@ -415,17 +482,37 @@ for i, (tai, pi, ti) in enumerate(zip(activation, pressure, times)):
         ax[2].plot(times[:i + 1], volumes)
         ax[2].set_title("Volume")
         ax[3].plot(volumes, pressure[:i + 1])
-        fig.savefig(outdir / "lv_ellipsoid_time_dependent_bestel.png")
+        fig.savefig(outdir / "pressure_volume.png")
         plt.close(fig)
 
-    if os.getenv("CI") and i > 2:
-        # Early stopping for CI
+    if os.getenv("CI"):
+        # A whole beat takes hours on the benchmark's meshes, so the documentation build stops
+        # after the first step
         break
 
 
+# Finally we compare the displacement at the two points with the participants' results: the grey band spans the smallest to the largest value over the codes, the grey line is their median
+
+if comm.rank == 0:
+    points.save(outdir / "points.npz")
+    comparison.plot_comparison(
+        f"lv_{case}", np.array(points.time), points.displacement(), outdir / "comparison.png",
+        title=f"LV, {case}, mesh size {psize:g} m",
+    )
+    for key, value in comparison.compare(f"lv_{case}", np.array(points.time), points.displacement()).items():
+        logger.info(
+            f"{key}: at most {value['max_outside_m'] * 1e3:.3f} mm outside the codes' band "
+            f"(at most {value['max_band_width_m'] * 1e3:.3f} mm wide)",
+        )
+surface.save(outdir / "surface.npz")
+
+# ![comparison](../../_static/benchmark_lv_step1.png)
+#
+# This is the result of a complete run of step 1 on the benchmark's mesh (0.005 m), against the participants' range. The [overview](README.md) has every case, and the videos.
+#
 # <video controls loop autoplay muted>
-#   <source src="../../_static/time_dependent_bestel_lv.mp4" type="video/mp4">
-#   <p>Video showing the motion of the LV.</p>
+#   <source src="../../_static/benchmark_lv_step1.mp4" type="video/mp4">
+#   <p>Video showing the motion of the LV in step 1.</p>
 # </video>
 #
 # ## References

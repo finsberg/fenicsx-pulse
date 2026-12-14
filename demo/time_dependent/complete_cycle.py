@@ -329,7 +329,7 @@ params = {"LV": lv_params, "RV": rv_params}
 #
 # The active tension follows the activation model of
 # {cite}`bestel2001biomechanical`, the same one that drives
-# [](time_dependent_bestel_lv.py) and [](monolithic_3d0d.py). The tension
+# [](../elastodynamics_benchmark/lv_ellipsoid.py) and [](monolithic_3d0d.py). The tension
 # $\tau$ obeys
 #
 # $$

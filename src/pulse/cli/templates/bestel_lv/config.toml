@@ -1,4 +1,4 @@
-# Transcribes demo/time_dependent/time_dependent_bestel_lv.py (dynamic LV, Bestel P and Ta), step 1
+# Transcribes demo/elastodynamics_benchmark/lv_ellipsoid.py (dynamic LV, Bestel P and Ta), step 1
 # of the benchmark of Arostica et al. (2025): fibres from -60 (endo) to 60 (epi) degrees, the
 # epicardial spring and dashpot along the reference normal, the base's in every direction (a
 # spring along the reference normal plus one perpendicular to it).

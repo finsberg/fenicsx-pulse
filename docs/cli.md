@@ -709,8 +709,8 @@ comment documents the deviation — summarized here:
 | `biv_ellipsoid` | `demo/geometries/biv_ellipsoid.py` | `fenicsx-ldrb` | Fibres come from `cardiac_geometries`' `create_fibers` (60/-60, `P_2`) instead of the demo's explicit `ldrb` call with zero sheet angles. |
 | `ukb_bcs` | `demo/boundary_conditions/ukb_bcs.py` | `ukb-atlas`, `fenicsx-ldrb` | Pressures and Ta are tables instead of the demo's explicit Python loop; needs network access on first run (atlas download, cached afterwards). |
 | `cylinder_bestel` | `demo/geometries/cylinder.py` | `circulation`, `scipy` | 100 quasi-static steps of 10 ms to `t = 1.0 s`; the demo's regional stress/strain plots are replaced by `pulse post`'s derived fields. |
-| `bestel_lv` | `demo/time_dependent/time_dependent_bestel_lv.py` | `circulation`, `scipy` | Saved every 10 ms (the demo writes every step). |
-| `bestel_biv` | `demo/time_dependent/time_dependent_bestel_biv.py` | `circulation`, `scipy`, `fenicsx-ldrb` | cardiac-geometriesx's BiV ellipsoid with its own LDRB fibres instead of the benchmark's mesh and fibres, which the demo downloads; saved every 10 ms. |
+| `bestel_lv` | `demo/elastodynamics_benchmark/lv_ellipsoid.py` | `circulation`, `scipy` | Saved every 10 ms (the demo writes every step). |
+| `bestel_biv` | `demo/elastodynamics_benchmark/biventricular.py` | `circulation`, `scipy`, `fenicsx-ldrb` | cardiac-geometriesx's BiV ellipsoid with its own LDRB fibres instead of the benchmark's mesh and fibres, which the demo downloads; saved every 10 ms. |
 
 ## See also
 
