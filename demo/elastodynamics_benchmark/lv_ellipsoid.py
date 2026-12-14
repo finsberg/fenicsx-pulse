@@ -68,11 +68,11 @@
 # with
 #
 # $$
-# \begin{align*}
-#   u_{i+1-\alpha_f} &= (1-\alpha_f)u_{i+1}-\alpha_f u_i, \\
-#   v_{i+1-\alpha_f} &= (1-\alpha_f)v_{i+1}-\alpha_f v_i, \\
-#   a_{i+1-\alpha_m} &= (1-\alpha_m)a_{i+1}-\alpha_m a_i,
-# \end{align*}
+# \begin{aligned}
+#   u_{i+1-\alpha_f} &= (1-\alpha_f)u_{i+1}+\alpha_f u_i, \\
+#   v_{i+1-\alpha_f} &= (1-\alpha_f)v_{i+1}+\alpha_f v_i, \\
+#   a_{i+1-\alpha_m} &= (1-\alpha_m)a_{i+1}+\alpha_m a_i,
+# \end{aligned}
 # $$
 #
 # $v_{i+1},a_{i+1}$ given by
@@ -88,10 +88,10 @@
 # and
 #
 # $$
-# \begin{align*}
+# \begin{aligned}
 # F_{i+1-\alpha_f} &= I + \nabla u_{i+1-\alpha_f}, \\
 # P_{i+1-\alpha_f} &= P(u_{i+1-\alpha_f}, v_{i+1-\alpha_f}).
-# \end{align*}
+# \end{aligned}
 # $$
 #
 # Different choices of the four parameters $\alpha_m, \alpha_f, \beta, \gamma$ yield
@@ -100,10 +100,10 @@
 # as well as conditions for stability and convergence. We have used the choice $\alpha_m =0.2, \alpha_f=0.4$, and
 #
 # $$
-# \begin{align*}
+# \begin{aligned}
 #   \gamma &= 1/2 + \alpha_f-\alpha_m ,\\
 #   \beta &= \frac{(\gamma + 1/2)^2}{4} .
-# \end{align*}
+# \end{aligned}
 # $$
 #
 # For this choice the solver converges through the time interval of interest, and the convergence is second order.

@@ -149,26 +149,9 @@ The fine mesh, 121 133 cells.
 ::::
 :::::
 
-## Known differences
+## The BiV fibres
 
-pulse does not solve exactly the benchmark's equations, in three ways:
-
-- **Volumetric split.** pulse's Holzapfel-Ogden material uses $I_1 = \mathrm{tr}\,\mathbf{C}$. The benchmark uses the isochoric $I_1 = J^{-2/3}\mathrm{tr}\,\mathbf{C}$.
-- **Fibre and sheet switch.** pulse switches the fibre and sheet terms on with a sharp step at $I_4 = 1$. The benchmark uses a sigmoid.
-- **Bestel peaks.** The Bestel model, as `circulation.bestel` integrates it, reaches peaks up to 0.6 % below those quoted in the paper:
-
-  | | pulse | paper |
-  |---|---|---|
-  | LV benchmark, active stress | 118 065 Pa | 118 817 Pa |
-  | LV benchmark, pressure | 16 071 Pa | 16 118 Pa |
-  | BiV benchmark, active stress | 120 092 Pa | 120 776 Pa |
-  | BiV benchmark, RV pressure | 4 162 Pa | 4 171 Pa |
-
-  The BiV benchmark's LV pressure peak, 16 490 Pa, agrees. A smaller time step does not change these numbers, and the cause is not known.
-
-None of these differences shows at the benchmark's resolutions: in every case pulse stays within 0.4 mm of the codes' band, and within 0.1 mm in all but the passive LV case.
-
-**The BiV fibres** are given at the nodes, as quadratic functions whose sign flips from node to node in about a fifth of the cells. The demo aligns the signs within each cell before it interpolates to the quadrature points (see the [demo](biventricular.py)). The paper attributes part of the spread between the codes in this benchmark to how each code brought the fibres to its quadrature points.
+The benchmark gives the BiV fibres at the nodes, as quadratic functions whose sign flips from node to node in about a fifth of the cells. The demo aligns the signs within each cell before it interpolates to the quadrature points (see the [demo](biventricular.py)). The paper attributes part of the spread between the codes in this benchmark to how each code brought the fibres to its quadrature points.
 
 ## References
 
