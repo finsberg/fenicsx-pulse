@@ -8,6 +8,9 @@ ci:
   autoupdate_schedule: weekly
   skip: [mypy]
 
+default_language_version:
+  node: lts
+
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
