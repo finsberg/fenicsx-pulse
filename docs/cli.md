@@ -219,7 +219,8 @@ the names `LV` and `RV` here too.
 cardiac-geometriesx's slab, in SI by default: `unit = "m"`, `lx = 0.02`, `ly = 0.007`,
 `lz = 0.003` and `dx = 0.001`, which is beat's 20 x 7 x 3 mm slab in metres. `unit` is passed to
 the generator and is part of the cache key. The facets are `X0`, `X1`, `Y0`, `Y1`, `Z0` and `Z1`
-(1 to 6) and the cells are marked `Myocardium` (7). There is no `ENDO` marker.
+(1 to 6). There is no `ENDO` marker. The file holds no cell tags, so `[[material.region]]` cannot
+be used with a slab, although `Myocardium` (7) is listed among its markers.
 
 ### `[material]`
 
