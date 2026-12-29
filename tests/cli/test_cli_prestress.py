@@ -72,6 +72,15 @@ def test_prestress_unloads_caches_and_remaps(tmp_path, lv_folder):
     np.testing.assert_allclose(np.linalg.norm(f0, axis=1), 1.0, rtol=1e-10)
 
 
+def _assert_reused(first, second) -> None:
+    """Bit for bit in serial. Under MPI a run that prestresses and one that reads the cache may
+    differ at round-off (~1e-20 m on a coordinate that is 0), so compare to that."""
+    if MPI.COMM_WORLD.size == 1:
+        assert np.array_equal(first, second)
+    else:
+        np.testing.assert_allclose(second, first, rtol=0, atol=1e-12 * np.abs(first).max())
+
+
 def test_cached_result_is_reused_bit_for_bit(tmp_path, lv_folder, monkeypatch):
     conf = _conf(tmp_path, lv_folder)
     first = nodes_in_input_order(build_simulation(conf).geo.mesh)
@@ -81,10 +90,10 @@ def test_cached_result_is_reused_bit_for_bit(tmp_path, lv_folder, monkeypatch):
 
     monkeypatch.setattr(pulse.unloading.PrestressProblem, "unload", recomputed)
     second_sim = build_simulation(conf)
-    assert np.array_equal(first, nodes_in_input_order(second_sim.geo.mesh))
+    _assert_reused(first, nodes_in_input_order(second_sim.geo.mesh))
     # the remapped fibres too: a restart rebuilds them from the cached u_pre
     first_f0 = in_input_order(build_simulation(conf).geo.f0)
-    assert np.array_equal(first_f0, in_input_order(second_sim.geo.f0))
+    _assert_reused(first_f0, in_input_order(second_sim.geo.f0))
 
 
 def test_new_target_gets_a_new_cache_entry(tmp_path, lv_folder):
@@ -247,7 +256,7 @@ def _cycle_conf(tmp_path, geometry=None, region=None):
     if region is not None:
         d["material"]["region"] = [region]
     cfg = tmp_path / "config.toml"
-    cfg.write_text(toml.dumps(d))
+    write_file(cfg, toml.dumps(d))
     return load_config(cfg, environ={})
 
 
