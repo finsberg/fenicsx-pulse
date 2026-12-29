@@ -5,6 +5,7 @@ from typing import Any
 
 from mpi4py import MPI
 
+import numpy as np
 import toml
 
 WINDKESSEL = Path(__file__).parents[1] / "data" / "windkessel.ode"
@@ -129,3 +130,35 @@ def ode_section(ode_file, kind: str = "split", **extra: Any) -> dict[str, Any]:
         "inputs": {"beat_phase": {"type": "phase", "period": "1 s"}},
         **extra,
     }
+
+
+def in_input_order(function) -> np.ndarray:
+    """The values of ``function`` on the whole mesh, the same on every rank, in an order that
+    does not depend on how the mesh was partitioned.
+
+    Two builds of one mesh in parallel can be partitioned and numbered differently, so
+    ``x.array`` of two runs is not comparable entry by entry. Here every cell's dofs are taken
+    in the cell's own order and the cells in their input order (``original_cell_index``), which
+    is the same for every build of the mesh. A dof shared by several cells appears once per
+    cell. Exact for elements with at most one dof per entity, such as P1, P2, DG and quadrature
+    elements; a space with a single global dof (a real unknown) is returned as it is.
+    """
+    V = function.function_space
+    if V.dofmap.index_map.size_global == 1:
+        return function.x.array.copy()
+    mesh = V.mesh
+    tdim = mesh.topology.dim
+    num_cells = mesh.topology.index_map(tdim).size_local
+    bs = V.dofmap.bs
+    values = function.x.array.reshape(-1, bs)[V.dofmap.list[:num_cells]]
+    cells = np.concatenate(mesh.comm.allgather(mesh.topology.original_cell_index[:num_cells]))
+    values = np.concatenate(mesh.comm.allgather(values))
+    return values[np.argsort(cells, kind="stable")].ravel()
+
+
+def nodes_in_input_order(mesh) -> np.ndarray:
+    """The coordinates of every node of ``mesh`` in input order, the same on every rank."""
+    ids = np.concatenate(mesh.comm.allgather(np.asarray(mesh.geometry.input_global_indices)))
+    x = np.concatenate(mesh.comm.allgather(mesh.geometry.x))
+    ids, first = np.unique(ids, return_index=True)
+    return x[first]

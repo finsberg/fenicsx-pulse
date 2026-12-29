@@ -154,7 +154,7 @@ def handle_control_lv(
                 print(f"Solve Pressure: {lvp}")
                 traction.assign(lvp)
                 problem.solve()
-                lvv = comm.allreduce(geometry.volume("ENDO", u=problem.u), op=MPI.SUM)
+                lvv = geometry.volume("ENDO", u=problem.u)
                 yield lvp, lvv
 
     elif control == "volume":
@@ -171,7 +171,7 @@ def handle_control_lv(
                 print("Solve Volume: ", lvv)
                 volume.value = lvv
                 problem.solve()
-                new_lvv = comm.allreduce(geometry.volume("ENDO", u=problem.u), op=MPI.SUM)
+                new_lvv = geometry.volume("ENDO", u=problem.u)
                 lvp = comm.allgather(problem.cavity_pressures[0].x.array)[0]
                 assert np.isclose(lvv, new_lvv, rtol=0.01)
                 yield lvp, lvv
@@ -221,7 +221,7 @@ def test_static_problem_lv(
 
     robin = handle_base_bc(geometry=geometry, base_bc=base_bc)
 
-    initial_volume = geo.mesh.comm.allreduce(geometry.volume("ENDO"), op=MPI.SUM)
+    initial_volume = geometry.volume("ENDO")
     initial_lvp = 0.0
 
     target_lvp = 300.0  # Pa
@@ -266,7 +266,7 @@ def test_static_problem_lv(
     for tai in [0.1, 0.5, 0.7]:
         model.active.activation.assign(tai)
         problem.solve()
-        lvv = geo.mesh.comm.allreduce(geometry.volume("ENDO", u=problem.u), op=MPI.SUM)
+        lvv = geometry.volume("ENDO", u=problem.u)
         print(f"Ta: {tai}, LVV: {lvv}")
 
     # When pressure is the control, the pressure will remain constant and the volume

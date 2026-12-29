@@ -753,7 +753,10 @@ class StaticProblem:
             ufl.cross(X, ufl.as_vector((0, 1, 0))),
             ufl.cross(X, ufl.as_vector((0, 0, 1))),
         ]
-        form = sum(ufl.inner(u, zi) * self.r[i] * ufl.dx for i, zi in enumerate(RM))
+        form = ufl.as_ufl(0.0)
+        for i, zi in enumerate(RM):
+            form += ufl.inner(u, zi) * self.r[i] * ufl.dx
+
         forms = self._create_residual_form(form)
         return forms
 

@@ -90,13 +90,6 @@ def test_configs_imported_in_either_order_share_a_registry(tmp_path, order):
 
 @pytest.mark.skip_in_parallel
 @pytest.mark.skipif(not have_beat, reason="beat is not importable")
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "beat still has its own UnitRegistry until its track B4 lands; when it does this "
-        "passes unexpectedly, which fails the strict xfail: remove this marker then"
-    ),
-)
 def test_beat_and_pulse_configs_share_a_registry(tmp_path):
     _run_in_subprocess(
         _compare(("pulse.cli.config", "beat.cli.config"), "beat.cli.config"),

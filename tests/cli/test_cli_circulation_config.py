@@ -61,6 +61,18 @@ def ode(tmp_path):
 # Spring edits made to a template since v1, each a deliberate change of physics: undone (by marker)
 # to get back the v1 config, whose hash must still be the same.
 V1_SPRINGS = {"ukb_bcs": {"BASE": {"value": "1e6 Pa/m", "perpendicular": False}}}
+# Whole Robin lists and geometry fields replaced since v1, likewise: bestel_lv became the
+# benchmark's step 1 (fibre handedness, reference-normal springs, springs on the base in every
+# direction).
+V1_ROBIN = {
+    "bestel_lv": [
+        {"marker": "EPI", "value": "1e8 Pa/m"},
+        {"marker": "EPI", "value": "5e3 Pa*s/m", "damping": True},
+        {"marker": "BASE", "value": "1e5 Pa/m"},
+        {"marker": "BASE", "value": "5e3 Pa*s/m", "damping": True},
+    ],
+}
+V1_GEOMETRY = {"bestel_lv": {"fiber_angle_endo": 60.0, "fiber_angle_epi": -60.0}}
 
 
 def _with_springs(conf, **update):
@@ -70,13 +82,18 @@ def _with_springs(conf, **update):
 
 
 def _v1_config(conf, name):
-    """``conf`` with V1_SPRINGS' edits undone."""
+    """``conf`` with V1_SPRINGS', V1_ROBIN's and V1_GEOMETRY's edits undone."""
     edits = V1_SPRINGS.get(name, {})
     robin = [
         r.model_copy(update=edits[r.marker]) if not r.damping and r.marker in edits else r
         for r in conf.bcs.robin
     ]
-    return conf.model_copy(update={"bcs": conf.bcs.model_copy(update={"robin": robin})})
+    if name in V1_ROBIN:
+        robin = [type(conf.bcs.robin[0])(**r) for r in V1_ROBIN[name]]
+    geometry = conf.geometry.model_copy(update=V1_GEOMETRY.get(name, {}))
+    return conf.model_copy(
+        update={"bcs": conf.bcs.model_copy(update={"robin": robin}), "geometry": geometry},
+    )
 
 
 def test_v1_physics_hashes_are_unchanged(tmp_path):

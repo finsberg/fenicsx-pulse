@@ -9,7 +9,7 @@ requires = [
 
 [project]
 name = "fenicsx-pulse"
-version = "0.13.2"
+version = "0.14.0"
 description = "Next generation cardiac mechanics solver based on FEniCSx"
 authors = [{name = "Henrik Finsberg", email = "henriknf@simula.no"}]
 license = "MIT"
@@ -31,7 +31,7 @@ cli = [
     "pydantic-pint",
     "toml",
     "cardiac-geometriesx>=0.25.0",
-    "io4dolfinx[h5py]",
+    "io4dolfinx[h5py]>=2.3",
 ]
 test = [
     "pytest",
@@ -55,7 +55,7 @@ demo = [
     "fenicsx-ldrb",
     "circulation",
     "gotranx",
-    "io4dolfinx[h5py]",
+    "io4dolfinx[h5py]>=2.3",
     "scipy",
     # The demos use its marker names (LV_ENDO, RV_ENDO), and cardiac-geometriesx
     # 0.18 passes it --refine, which 2.0 does not have.
@@ -140,6 +140,8 @@ exclude = [
 module = [
     "scifem",
     "scifem.*",
+    "h5py",
+    "h5py.*",
     "cardiac_geometries",
     "cardiac_geometries.*",
     "gotranx",
@@ -235,7 +237,7 @@ tag = true
 sign_tags = false
 tag_name = "v{new_version}"
 tag_message = "Bump version: {current_version} → {new_version}"
-current_version = "0.13.2"
+current_version = "0.14.0"
 
 
 [[tool.bumpversion.files]]

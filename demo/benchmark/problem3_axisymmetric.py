@@ -155,7 +155,7 @@ def solve(ndiv: int) -> dict[str, float]:
         x = pulse.utils.evaluate_at_vertex_tag(X, geo.vfun, tag)
         u = pulse.utils.evaluate_at_vertex_tag(problem.u, geo.vfun, tag)
         result[name] = pulse.utils.gather_broadcast_array(comm, x + u)[0, 0]
-    result["volume"] = comm.allreduce(geometry.volume("ENDO", problem.u), op=MPI.SUM)
+    result["volume"] = geometry.volume("ENDO", problem.u)
     result["dofs"] = sum(
         V.dofmap.index_map.size_global * V.dofmap.index_map_bs
         for V in (problem.u_space, problem.p_space)

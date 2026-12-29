@@ -32,10 +32,12 @@ parts:
       sections:
       - file: "demo/prestress/prestress_biv"
       - file: "demo/prestress/prestress_fixedpoint_unloader"
+    - file: "demo/elastodynamics_benchmark/README"
+      sections:
+      - file: "demo/elastodynamics_benchmark/lv_ellipsoid"
+      - file: "demo/elastodynamics_benchmark/biventricular"
     - file: "demo/time_dependent/README"
       sections:
-      - file: "demo/time_dependent/time_dependent_bestel_lv"
-      - file: "demo/time_dependent/time_dependent_bestel_biv"
       - file: "demo/time_dependent/land_circulation_biv"
       - file: "demo/time_dependent/complete_cycle"
       - file: "demo/time_dependent/monolithic_3d0d.py"

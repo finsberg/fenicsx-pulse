@@ -244,7 +244,7 @@ def _numpy_circuit():
 
 
 def _cavity_volume(geometry, u) -> float:
-    return MPI.COMM_WORLD.allreduce(geometry.volume("ENDO", u=u), op=MPI.SUM)
+    return geometry.volume("ENDO", u=u)
 
 
 def _split_coupled(lv, record=()):

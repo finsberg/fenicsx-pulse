@@ -188,7 +188,7 @@ if not (geodir / "geometry.h5").exists():
 geo = cardiac_geometries.geometry.Geometry.from_file(comm=comm, path=geodir / "geometry.h5")
 geometry = pulse.HeartGeometry.from_cardiac_geometries(geo, metadata={"quadrature_degree": 6})
 
-target_volume = comm.allreduce(geometry.volume("ENDO"), op=MPI.SUM)
+target_volume = geometry.volume("ENDO")
 logger.info(f"Target (end-diastolic) volume: {target_volume / mL:.2f} mL")
 
 
@@ -319,7 +319,7 @@ f0 = pulse.utils.map_vector_field(f=geo.f0, u=u_pre, normalize=True, name="f0_un
 s0 = pulse.utils.map_vector_field(f=geo.s0, u=u_pre, normalize=True, name="s0_unloaded")
 geometry.deform(u_pre)
 
-unloaded_volume = comm.allreduce(geometry.volume("ENDO"), op=MPI.SUM)
+unloaded_volume = geometry.volume("ENDO")
 logger.info(f"Unloaded volume: {unloaded_volume / mL:.2f} mL")
 
 # ## A volume-controlled problem
@@ -438,7 +438,7 @@ for frac in np.linspace(0.0, 1.0, 30)[1:]:
     Ta.assign((1.0 - frac) * start_Ta)
     inflation.solve()
 
-inflated_volume = comm.allreduce(geometry.volume("ENDO", u=inflation.u), op=MPI.SUM)
+inflated_volume = geometry.volume("ENDO", u=inflation.u)
 p_inflated = float(inflation.cavity_pressures[0].x.array[0])
 logger.info(f"Inflated to {inflated_volume / mL:.2f} mL at {p_inflated / mmHg:.2f} mmHg")
 
@@ -549,7 +549,7 @@ for step in range(max_steps):
     if not problem.solve():
         raise RuntimeError(f"Monolithic solve failed at t={t:.4f}")
 
-    volume = comm.allreduce(geometry.volume("ENDO", u=problem.u), op=MPI.SUM)
+    volume = geometry.volume("ENDO", u=problem.u)
     V_LV = float(problem.circulation_states[i_V_LV].x.array[0]) * mL
 
     history["time"].append(t)

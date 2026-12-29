@@ -98,6 +98,12 @@ with `--overwrite` (without it, `pulse` refuses to touch the existing `results.h
 restart checkpoint exists yet). `--overwrite` is safe here: it only deletes `pulse`'s own
 artifacts, and only after the config has been validated.
 
+Each resubmission writes `results.h5`/`restart.h5` under a mesh group of its own (its rebuild of
+the mesh may be partitioned differently), and the job that finishes merges them all into one
+group, rewriting both files once: budget the time and the temporary disk space (the size of the
+two files) for that in the last job. Until then, read the results with `pulse post` or through
+`pulse.cli.runner.result_steps` (see [`--overwrite` and `--restart`](cli.md)).
+
 **What may change across a restart, and what may not:** `pulse` refuses `--restart` if the run's
 *physics* has changed since the last checkpoint, comparing a hash of the whole resolved config
 except the run length (`time.end_time`/`num_steps`) and everything under

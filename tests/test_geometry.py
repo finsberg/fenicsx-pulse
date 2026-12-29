@@ -149,6 +149,23 @@ def test_HeartGeometry_biv(tmp_path):
     assert np.isclose(geo2.volume(["RV"]), endo_rv_volume, rtol=0.05)
 
 
+def test_volume_and_base_center_are_the_whole_on_every_process(tmp_path):
+    """The volume and the base centre are integrals over the whole surface, so every process
+    must get the same value, whatever part of the surface it holds. On two processes this
+    mesh puts the whole base on one of them, and the other used to get a base centre of 0."""
+    comm = MPI.COMM_WORLD
+    folder = comm.bcast(tmp_path, root=0)
+    geo = cardiac_geometries.mesh.lv_ellipsoid(outdir=folder, comm=comm, **LV_ELLIPSOID)
+    geometry = pulse.HeartGeometry.from_cardiac_geometries(geo)
+
+    volume = geometry.volume("ENDO")
+    center = geometry.base_center("BASE")
+
+    assert np.isclose(volume, 1772.9570488626932)
+    np.testing.assert_allclose(center, LV_OPENING_CENTER, atol=1e-8)
+    assert comm.allgather(volume) == [volume] * comm.size
+
+
 # --- The cavity volume does not depend on where the cavity is ----------------------------------
 
 
@@ -167,7 +184,7 @@ def _integral(geometry, integrand, marker="ENDO"):
 
 
 def _volume(geometry, u=None, marker="ENDO"):
-    return geometry.mesh.comm.allreduce(geometry.volume(marker, u=u), op=MPI.SUM)
+    return geometry.volume(marker, u=u)
 
 
 def _rotation(axis, angle):

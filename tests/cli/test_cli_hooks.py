@@ -5,7 +5,7 @@ import json
 import dolfinx
 import numpy as np
 import pytest
-from cli_helpers import write_cfg, write_file
+from cli_helpers import in_input_order, write_cfg, write_file
 
 from pulse.cli.config import ConfigError
 from pulse.cli.geometry import build_geometry
@@ -136,7 +136,7 @@ def test_checkpoint_restores_coupling_and_hook(tmp_path):
     other = build_simulation(sim.conf, geometry=geo, coupling=other_coupling, hooks=[other_hook])
     other.restore()
     assert other_hook.committed == 2 and other_coupling.commits == 2
-    np.testing.assert_array_equal(other_hook.f.x.array, hook.f.x.array)
+    np.testing.assert_array_equal(in_input_order(other_hook.f), in_input_order(hook.f))
     assert other.t == pytest.approx(0.2)
 
 

@@ -105,15 +105,18 @@ class CardiacModel:
         the chain rule through :math:`\bar{\mathbf{C}}`.
         """
         if self.compressibility.is_compressible():
-            Cdev = kinematics.Cdev(C)
+            # A material that splits its invariants differently (HolzapfelOgden with
+            # isochoric_anisotropic=False) says so through isochoric_strain_energy; one
+            # that only follows the protocol gets the energy at the isochoric C.
+            isochoric = getattr(self.material, "isochoric_strain_energy", None)
+            if isochoric is not None:
+                psi_material = isochoric(C)
+            else:
+                psi_material = self.material.strain_energy(kinematics.Cdev(C))
         else:
-            Cdev = C
+            psi_material = self.material.strain_energy(C)
 
-        psi = (
-            self.material.strain_energy(Cdev)
-            + self.active.strain_energy(C)
-            + self.compressibility.strain_energy(C)
-        )
+        psi = psi_material + self.active.strain_energy(C) + self.compressibility.strain_energy(C)
         if C_dot is not None:
             psi += self.viscoelasticity.strain_energy(C_dot)
 

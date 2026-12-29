@@ -19,15 +19,9 @@ subject to appropriate boundary conditions (Dirichlet, Neumann, or Robin).
 ### Time Integration
 To solve this system numerically, we discretize in time using the **Generalized-$\alpha$ method** {cite}`erlicher2002analysis`. This is an implicit, second-order accurate scheme that allows for control over high-frequency numerical dissipation. It solves for the displacement $\mathbf{u}_{n+1}$, velocity $\mathbf{v}_{n+1}$, and acceleration $\mathbf{a}_{n+1}$ at each time step.
 
-## Benchmark Problems (Bestel Model)
+## Benchmark problems
 
-These examples implement the cardiac elastodynamics benchmarks described in {cite}`arostica2025software`. They use a simplified analytical model (the **Bestel model** {cite}`bestel2001biomechanical`) to drive the cavity pressure and active tension, focusing on the verification of the mechanical solver and the time integration scheme.
-
-* **[LV Benchmark](time_dependent_bestel_lv.py)**:
-    Simulates a beating Left Ventricle (LV) ellipsoid. It verifies the implementation of orthotropic passive material properties, time-dependent active stress, viscoelasticity, and dynamic Robin boundary conditions.
-
-* **[BiV Benchmark](time_dependent_bestel_biv.py)**:
-    Extends the benchmark to a Bi-Ventricular (BiV) geometry. This involves applying distinct pressure loads to the LV and RV cavities while handling the complex geometry of the septum and free walls.
+The cardiac elastodynamics benchmark of {cite}`arostica2025software`, in which the cavity pressures and the active tension follow the Bestel model {cite}`bestel2001biomechanical`, has a section of its own: [](../elastodynamics_benchmark/README.md). It compares pulse with the benchmark's participants on an LV ellipsoid and a biventricular geometry.
 
 ## Coupling to a circulation
 

@@ -72,6 +72,29 @@ class HyperElasticMaterial(Material, abc.ABC):
             The strain energy density
         """
 
+    def isochoric_strain_energy(self, C: ufl.core.expr.Expr) -> ufl.core.expr.Expr:
+        r"""Strain energy density of the isochoric (deviatoric) part of the deformation
+
+        Parameters
+        ----------
+        C : ufl.core.expr.Expr
+            The right Cauchy-Green deformation tensor
+
+        Returns
+        -------
+        ufl.core.expr.Expr
+            The strain energy density
+
+        Notes
+        -----
+        By default the energy at the isochoric tensor
+        :math:`\bar{\mathbf{C}} = J^{-2/3}\mathbf{C}`. A material whose invariants
+        are not all isochoric (see :class:`pulse.HolzapfelOgden`) overrides this.
+        :meth:`S` and :meth:`P` with ``dev=True``, and
+        :meth:`pulse.CardiacModel.strain_energy` for a compressible model, all use it.
+        """
+        return self.strain_energy(kinematics.Cdev(C))
+
     def P(self, F: ufl.core.expr.Expr, dev: bool = True) -> ufl.core.expr.Expr:
         r"""First Piola-Kirchhoff stress tensor
 
@@ -99,10 +122,8 @@ class HyperElasticMaterial(Material, abc.ABC):
         """
         C = F.T * F
         if dev:
-            Cdev = kinematics.Cdev(C)
-        else:
-            Cdev = C
-        return ufl.diff(self.strain_energy(Cdev), F)
+            return ufl.diff(self.isochoric_strain_energy(C), F)
+        return ufl.diff(self.strain_energy(C), F)
 
     def sigma(self, F: ufl.core.expr.Expr) -> ufl.core.expr.Expr:
         return kinematics.InversePiolaTransform(self.P(F), F)
@@ -125,7 +146,5 @@ class HyperElasticMaterial(Material, abc.ABC):
 
         """
         if dev:
-            Cdev = kinematics.Cdev(C)
-        else:
-            Cdev = C
-        return 2.0 * ufl.diff(self.strain_energy(Cdev), C)
+            return 2.0 * ufl.diff(self.isochoric_strain_energy(C), C)
+        return 2.0 * ufl.diff(self.strain_energy(C), C)
