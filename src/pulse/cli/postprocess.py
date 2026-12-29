@@ -27,9 +27,11 @@ from .runner import (
     NAMESPACE,
     RESTART_META,
     RESULTS,
+    RUN_META,
     MechanicsSimulation,
     _on_rank0,
     build_simulation,
+    check_geometry_file,
     result_steps,
 )
 
@@ -44,8 +46,9 @@ def _check_matches_run(conf: Config, comm) -> None:
     (e.g. an edited ``material.mu``), silently produce wrong derived fields. Only what
     ``physics_hash`` excludes (``[output]``, ``[postprocess]``, ``[solver]``, the run length) may
     differ. The recorded hash is taken from ``restart.json`` or, if the run was killed before its
-    first checkpoint, recomputed from ``config.resolved.toml``; if neither exists the results are
-    refused as unverifiable.
+    first checkpoint, from ``run.json``. pulse <= 0.14 did not record it there: it is then
+    recomputed from ``config.resolved.toml``, which misses a change in the files the config names.
+    If none of them exists the results are refused as unverifiable.
     Checked on rank 0 and broadcast, so every rank raises together.
     """
     folder = conf.output.folder
@@ -53,8 +56,12 @@ def _check_matches_run(conf: Config, comm) -> None:
 
     def check() -> None:
         meta = folder / RESTART_META
+        started = folder / RUN_META
+        at_start = json.loads(started.read_text()) if started.is_file() else {}
         if meta.is_file():
             recorded = json.loads(meta.read_text())[NAMESPACE]["physics_hash"]
+        elif NAMESPACE in at_start:
+            recorded = at_start[NAMESPACE]["physics_hash"]
         elif resolved.is_file():
             recorded = physics_hash(load_config(resolved, environ={}))
         else:
@@ -369,6 +376,7 @@ def run_post(conf: Config, comm=MPI.COMM_WORLD) -> Path:
         raise ConfigError(f"No results found at {path}. Run `pulse run <config>` first.")
     _check_matches_run(conf, comm)
     sim = build_simulation(conf, comm, prepare=False)
+    check_geometry_file(folder, sim.geo, comm)
     steps = result_steps(folder, comm)
     post = folder / "post"
     _on_rank0(comm, OSError, lambda: post.mkdir(parents=True, exist_ok=True))

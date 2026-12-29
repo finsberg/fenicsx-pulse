@@ -149,6 +149,35 @@ def _write_json(path: Path, data: dict, comm) -> None:
     _on_rank0(comm, OSError, write)
 
 
+def check_geometry_file(folder: Path, geo: CLIGeometry, comm) -> None:
+    """Refuse to read ``folder``'s results or checkpoints onto another mesh than they were
+    written on: a geometry file that was rebuilt (its cells may be ordered differently, even from
+    the same recipe) or read with another unit. Collective.
+
+    Nothing is recorded for geometries that are not files, nor by older versions.
+    """
+
+    def check() -> None:
+        for name in (RESTART_META, RUN_META):
+            path = folder / name
+            if not path.is_file():
+                continue
+            recorded = json.loads(path.read_text()).get(NAMESPACE, {}).get("geometry_file")
+            if recorded is None or geo.file_id is None:
+                continue
+            if recorded != geo.file_id:
+                raise ConfigError(
+                    f"The mesh of the geometry file differs from the one {folder} was written "
+                    "with: the file was rebuilt or replaced since (which can order its cells "
+                    "differently, also from the same recipe), or geometry.unit changed for a "
+                    "file that records no unit. Put the original file back, or run again with "
+                    "--overwrite",
+                )
+            return
+
+    _on_rank0(comm, ConfigError, check)
+
+
 def _remove_artifacts(folder: Path) -> None:
     paths = [folder / name for name in _ARTIFACT_NAMES]
     for p in paths:
@@ -786,6 +815,7 @@ class MechanicsSimulation:
                 "step": self.step_index,
                 "mesh": self.mesh,
                 "physics_hash": physics_hash(self.conf),
+                "geometry_file": self.geo.file_id,
                 "functions": [name for name, _ in functions],
                 "problem": self.problem.restart_metadata(),
                 "coupling": {
@@ -838,6 +868,7 @@ class MechanicsSimulation:
         may be numbered differently from the one that wrote the files already there.
         """
         folder = self.folder
+        check_geometry_file(folder, self.geo, self.comm)
         meta = json.loads((folder / RESTART_META).read_text())[NAMESPACE]
         functions = self.restart_functions()
         names = [name for name, _ in functions]
@@ -928,7 +959,11 @@ def build_mechanics(
     simulation object. ``geometry``/``active_model``/``monitor`` may be injected (simcardemsx);
     an injected active model replaces ``[active]`` and ``coupling`` replaces ``[circulation]``.
     ``fresh`` marks a new run (not a restart or post-processing): a missing prestress cache is
-    then expected, not warned about, and the chambers are re-inflated."""
+    then expected, not warned about, and with ``prestress.inflate_steps > 0`` the chambers are
+    re-inflated: the returned problem is in the imaged state. Without ``fresh`` it is in the
+    unloaded state, for a stored state to be read into, and ``inflation`` is None.
+
+    The coupling is not initialized: call ``parts.coupling.initialize(t0)`` before stepping."""
     monitor = monitor if monitor is not None else NullMonitor()
     require_optional_packages(conf.load)
     geo = geometry if geometry is not None else build_geometry(conf.geometry, comm, prepare=prepare)
@@ -970,6 +1005,8 @@ def build_mechanics(
             )
     problem, dt_constant = build_problem(conf, geo, model, bcs, monitor=monitor, coupling=coupling)
     coupling.attach(problem)
+    if inflation is not None:
+        inflation.apply(problem)
     return MechanicsParts(
         geo=geo,
         model=model,
@@ -1062,6 +1099,8 @@ def run(
         raise
     except Exception as e:
         raise SolverFailure(f"Setting up the simulation failed: {e!r}") from e
+    if restart:  # before anything in the folder changes
+        check_geometry_file(folder, sim.geo, comm)
     apply_output(conf, action, comm)
     add_logfile_handler(folder, comm=comm)
     try:
@@ -1087,6 +1126,8 @@ def _run(sim: MechanicsSimulation, comm, restart: bool) -> Path:
         "start": datetime.datetime.now().isoformat(),
         "restart": restart,
         "status": "running",
+        # What `pulse post` compares with when the run stops before its first checkpoint
+        NAMESPACE: {"physics_hash": physics_hash(conf), "geometry_file": sim.geo.file_id},
     }
     _write_json(folder / RUN_META, record, comm)
     try:

@@ -275,9 +275,12 @@ def file_hash(path: Path) -> str:
 def _file_geometry_physics(geometry: Any, dumped: dict[str, Any]) -> dict[str, Any]:
     """The `[geometry]` entries of a `type = "file"` that are physics.
 
-    Neither the paths nor the unit (the file's own) are: with a recipe the file is what the
-    recipe, and the files it reads, make (cardiac-geometriesx records both in the built file,
-    and `resolve` gives them without building it), without one it is the file's contents.
+    Neither the paths nor the unit (the file's own) are. The order of the built file's cells, and
+    a unit the config had to give because the file records none, are only known once the file is
+    read: `CLIGeometry.file_id` holds them, and is compared beside this hash.
+    With a recipe the file is what the recipe, and the files it reads, make (cardiac-geometriesx
+    records both in the built file, and `resolve` gives them without building it), without one it
+    is the file's contents.
     Not collective (the recipe is read on this rank), so it can be taken on rank 0 alone.
     """
     from mpi4py import MPI

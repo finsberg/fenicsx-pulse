@@ -33,6 +33,7 @@ from .config import (
     FileGeometry,
     GeometryConfig,
 )
+from .overrides import file_hash
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,7 @@ class CLIGeometry:
     cfun: dolfinx.mesh.MeshTags | None = None
     vfun: dolfinx.mesh.MeshTags | None = None
     unit: str | None = None  # the mesh's length unit; unset: the config's `geometry.unit`
+    file_id: str | None = None  # which mesh a geometry file holds (see `file_mesh_id`)
 
     @property
     def mesh(self) -> dolfinx.mesh.Mesh:
@@ -319,8 +321,11 @@ def _from_folder(folder: Path, conf: GeometryConfig, comm: MPI.Intracomm) -> CLI
 
 def _geometry_of(g: Any, conf: GeometryConfig, unit: str | None) -> CLIGeometry:
     """The :class:`CLIGeometry` of a cardiac-geometriesx ``Geometry`` read from a file."""
-    if conf.type == "ukb":
-        g.markers = {UKB_MARKER_NAMES.get(name, name): tag for name, tag in g.markers.items()}
+    if conf.type in ("ukb", "file"):  # a file may hold a UKB mesh, e.g. built from a recipe
+        g.markers = {
+            name if (new := UKB_MARKER_NAMES.get(name, name)) in g.markers else new: tag
+            for name, tag in g.markers.items()
+        }
     if conf.scale != 1.0:
         g.mesh.geometry.x[:] *= conf.scale
     geometry = pulse.HeartGeometry.from_cardiac_geometries(
@@ -387,16 +392,66 @@ def _prepare_file(conf: FileGeometry, comm: MPI.Intracomm, prepare: bool) -> Pat
     return path
 
 
+def _mesh_digest(path: Path) -> str:
+    """Hash of the node coordinates and the cells of a geometry file, in the file's order.
+
+    Not of the whole file: its metadata and fibres may differ between two builds of one mesh. A
+    file laid out in another way than io4dolfinx's h5py backend does is hashed whole.
+    """
+    import h5py
+
+    digest = hashlib.sha256()
+    if path.is_dir():  # adios2's .bp
+        for file in sorted(p for p in path.rglob("*") if p.is_file()):
+            digest.update(str(file.relative_to(path)).encode())
+            digest.update(file.read_bytes())
+        return digest.hexdigest()
+    if h5py.is_hdf5(path):
+        datasets: dict[str, Any] = {}
+
+        def collect(name: str, item: Any) -> None:
+            if isinstance(item, h5py.Dataset) and not name.startswith("tags/"):
+                datasets[name] = item
+
+        with h5py.File(path, "r") as f:
+            if isinstance(f.get("mesh"), h5py.Group):
+                f["mesh"].visititems(collect)
+            if any(name.endswith("Topology") for name in datasets):
+                for name, item in sorted(datasets.items()):
+                    digest.update(f"{name} {item.dtype.str} {item.shape}".encode())
+                    digest.update(item[()].tobytes())
+                return digest.hexdigest()
+    return file_hash(path)
+
+
+def file_mesh_id(path: Path, comm: MPI.Intracomm, assumed_unit: str | None = None) -> str:
+    """Identifies the mesh in a geometry file, for what is stored in its numbering.
+
+    results.h5, restart.h5 and a cached prestress hold their values in the order of the file's
+    cells. A recipe does not determine that order: it depends on the number of ranks that built
+    the file and on the versions of gmsh and cardiac-geometriesx. ``assumed_unit`` is the length
+    unit the config gave for a file that records none; it changes the mesh as much as its
+    coordinates do.
+    """
+    from .runner import _on_rank0
+
+    ids: list[str] = []
+    _on_rank0(comm, OSError, lambda: ids.append(_mesh_digest(Path(path))))
+    mesh_id = comm.bcast(ids[0] if comm.rank == 0 else None, root=0)
+    return mesh_id if assumed_unit is None else f"{mesh_id}:{assumed_unit}"
+
+
 def _from_file(conf: FileGeometry, comm: MPI.Intracomm, prepare: bool) -> CLIGeometry:
     import cardiac_geometries as cg
 
     path = _prepare_file(conf, comm, prepare)
     g = cg.geometry.Geometry.from_file(comm=comm, path=path)
     unit = g.unit
+    assumed_unit = None
     if unit is None:
         if conf.unit is None:
             raise ConfigError(f"Geometry file {path} records no length unit: set geometry.unit")
-        unit = conf.unit
+        unit = assumed_unit = conf.unit
     elif conf.unit is not None and conf.unit != unit:
         warnings.warn(
             f"geometry.unit = {conf.unit!r} differs from the unit {unit!r} that {path} records; "
@@ -404,7 +459,9 @@ def _from_file(conf: FileGeometry, comm: MPI.Intracomm, prepare: bool) -> CLIGeo
             UserWarning,
             stacklevel=3,
         )
-    return _geometry_of(g, conf, unit)
+    geo = _geometry_of(g, conf, unit)
+    geo.file_id = file_mesh_id(path, comm, assumed_unit)
+    return geo
 
 
 def build_geometry(

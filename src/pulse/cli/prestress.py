@@ -60,7 +60,7 @@ def prestress_targets(conf: Config) -> dict[str, float]:
     return {t.marker: float(t.pressure.to("Pa").magnitude) for t in conf.prestress.target}
 
 
-def prestress_hash(conf: Config) -> str:
+def prestress_hash(conf: Config, file_id: str | None = None) -> str:
     """Hash of everything that changes the unloaded configuration."""
     assert conf.prestress is not None
     geometry = conf.geometry.model_dump(mode="json")
@@ -74,6 +74,7 @@ def prestress_hash(conf: Config) -> str:
         "geometry": geometry,
         **dumped,
         "targets": prestress_targets(conf),
+        **({} if file_id is None else {"file_id": file_id}),
         "ramp_steps": conf.prestress.ramp_steps,
         "spaces": [conf.problem.u_space, conf.problem.p_space],
         # The fibres are the imaged mesh's, pulled back (pulse > 0.13); before, the unloaded
@@ -218,7 +219,7 @@ def build_prestress(
                 f"{type(f).__name__}",
             )
     targets = prestress_targets(conf)
-    h = prestress_hash(conf)
+    h = prestress_hash(conf, geo.file_id)
     folder = conf.prestress.cache_folder / h[:16]
     imaged = {marker: cavity_volume(conf, geo, marker) for marker in targets}
     u_pre = dolfinx.fem.Function(_displacement_space(conf, geo), name="u_pre")

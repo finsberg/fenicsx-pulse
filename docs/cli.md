@@ -204,6 +204,16 @@ refuses such a file with an error naming the file, the recipe and `pulse geometr
 `pulse post` and `pulse validate-config` never build. The physics hash holds the resolved recipe
 and its inputs, or, without a recipe, the sha256 of the file.
 
+Results, checkpoints and the prestress cache hold their values in the order of the file's cells,
+and rebuilding a file can change that order even from the same recipe (on another number of ranks,
+or with another gmsh). So `restart.json` and `run.json` also record which mesh the file held, and
+the unit the config gave if the file records none. `--restart` and `pulse post` refuse another
+mesh or unit, and `[prestress]` computes the unloaded configuration again. Keep the built file
+with the results.
+
+A file with the endocardia `LV_ENDO` and `RV_ENDO`, as a UKB mesh built from a recipe has, gets
+the names `LV` and `RV` here too.
+
 #### `type = "slab"`
 
 cardiac-geometriesx's slab, in SI by default: `unit = "m"`, `lx = 0.02`, `ly = 0.007`,
@@ -374,7 +384,7 @@ reads every mesh group of `results.h5` (which can happen later, on any number of
 the run itself used) and writes into `post/`. The config given to `pulse post` must describe the
 same physics as the run that wrote `results.h5` — the same check as for `--restart` (below),
 against the hash in `restart.json`, or, if the run stopped before writing its first checkpoint,
-against `config.resolved.toml`. Only `[output]`, `[postprocess]`, `[solver]` and the run length may
+in `run.json` (runs of pulse 0.14 and older: against `config.resolved.toml`). Only `[output]`, `[postprocess]`, `[solver]` and the run length may
 differ; anything else (e.g. an edited `geometry.nx`) is refused with a `ConfigError` naming
 `config.resolved.toml` to compare with, rather than crashing or silently producing wrong results.
 
@@ -708,8 +718,13 @@ from pulse.cli.overrides import load_config
 
 conf = load_config("config.toml")
 parts = build_mechanics(conf, fresh=True)
+parts.coupling.initialize(conf.time.start_s())
 parts.problem.solve()
 ```
+
+Pass `fresh=True` for a new run. With `[prestress] inflate_steps > 0` the returned problem is then
+re-inflated to the imaged state; without it the problem is left in the unloaded state, for you to
+read a stored state into, and `parts.inflation` is `None`.
 
 `build_simulation` is `build_mechanics` followed by `MechanicsSimulation`. `prepare=False` is the
 `--no-prepare` of `pulse run`.

@@ -610,3 +610,159 @@ def test_an_injected_geometry_without_a_unit_is_refused(tmp_path):
     with pytest.raises(ConfigError, match="must carry its unit"):
         mesh_unit(conf, SimpleNamespace(unit=None))
     assert mesh_unit(conf, SimpleNamespace(unit="m")) == "m"
+
+
+# --- which mesh a file holds: its numbering, and a unit it does not record -------------------
+
+
+def reorder_cells(path):
+    """Reverse the order of the cells in a geometry file, on rank 0: the same mesh, numbered as
+    another build of the same recipe may number it."""
+    import h5py
+
+    comm = MPI.COMM_WORLD
+    comm.barrier()
+    if comm.rank == 0:
+        with h5py.File(path, "r+") as f:
+            cells = f["mesh/Topology"]
+            cells[...] = cells[()][::-1]
+    comm.barrier()
+
+
+def _write_file_without_unit(folder):
+    import dataclasses
+
+    import cardiac_geometries as cg
+
+    comm = MPI.COMM_WORLD
+    g = cg.mesh.slab(folder / "raw", lx=2.0, ly=1.0, lz=0.5, dx=0.5, unit="mm", comm=comm)
+    dataclasses.replace(g, unit=None).save(folder / "no_unit.h5")
+    comm.barrier()
+
+
+def _snapshot(folder):
+    return {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}
+
+
+def test_file_id_follows_the_order_of_the_cells(tmp_path):
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    conf = load_config(_file_cfg(tmp_path, comm), environ={})
+    first = build_geometry(conf.geometry, comm).file_id
+    assert first is not None
+    assert len(set(comm.allgather(first))) == 1
+    assert build_geometry(conf.geometry, comm, prepare=False).file_id == first
+    reorder_cells(conf.geometry.path)
+    # still up to date with its recipe, so nothing else notices
+    assert build_geometry(conf.geometry, comm, prepare=False).file_id != first
+
+
+def test_file_id_holds_the_unit_only_when_the_file_records_none(tmp_path):
+    from pulse.cli.config import FileGeometry
+
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    _write_file_without_unit(tmp_path)
+    mm, m = (
+        build_geometry(FileGeometry(path=tmp_path / "no_unit.h5", unit=unit), comm)
+        for unit in ("mm", "m")
+    )
+    assert (mm.unit, m.unit) == ("mm", "m")
+    assert mm.file_id != m.file_id
+    recorded = FileGeometry(path=tmp_path / "raw" / "geometry.h5")
+    if recorded.path.exists():
+        with pytest.warns(UserWarning, match="'cm'"):
+            other = build_geometry(recorded.model_copy(update={"unit": "cm"}), comm)
+        assert other.file_id == build_geometry(recorded, comm).file_id
+
+
+def test_restart_and_post_refuse_a_renumbered_file(tmp_path):
+    from pulse.cli import EXIT_CONFIG, EXIT_OK, main
+    from pulse.cli.postprocess import run_post
+    from pulse.cli.runner import run
+
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    cfg = _file_cfg(tmp_path, comm)
+    assert main(["run", str(cfg)]) == EXIT_OK
+    longer = ["--set", 'time.end_time="0.4 s"']
+    assert main(["run", str(cfg), "--restart", *longer]) == EXIT_OK  # the same file: accepted
+    conf = load_config(cfg, environ={})
+    run_post(conf, comm)
+    reorder_cells(conf.geometry.path)
+    comm.barrier()
+    before = _snapshot(conf.output.folder)
+    with pytest.raises(ConfigError, match="mesh of the geometry file differs"):
+        run(load_config(cfg, sets=['time.end_time="0.5 s"'], environ={}), restart=True, comm=comm)
+    assert _snapshot(conf.output.folder) == before  # refused before anything was touched
+    with pytest.raises(ConfigError, match="mesh of the geometry file differs"):
+        run_post(conf, comm)
+    assert main(["post", str(cfg)]) == EXIT_CONFIG
+
+
+def test_restart_and_post_refuse_another_unit_for_a_file_that_records_none(tmp_path):
+    from cli_helpers import write_cfg
+
+    from pulse.cli.postprocess import run_post
+    from pulse.cli.runner import run
+
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    _write_file_without_unit(tmp_path)
+
+    def conf(unit):
+        geometry = {"type": "file", "path": "no_unit.h5", "unit": unit}
+        return load_config(write_cfg(tmp_path, geometry=geometry), environ={})
+
+    run(conf("mm"), comm=comm)
+    with pytest.raises(ConfigError, match=r"geometry\.unit"):
+        run(conf("m"), restart=True, comm=comm)
+    with pytest.raises(ConfigError, match=r"geometry\.unit"):
+        run_post(conf("m"), comm)
+    run_post(conf("mm"), comm)
+
+
+@pytest.mark.parametrize("rebuild", [True, False])
+def test_post_refuses_a_changed_recipe_after_a_run_without_checkpoint(tmp_path, rebuild):
+    """A run killed before its first checkpoint leaves no restart.json. The recipe is then
+    compared with what run.json recorded at the start, not with the recipe as it is now."""
+    from pulse.cli.postprocess import run_post
+    from pulse.cli.runner import RESTART_META, run
+
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    conf = load_config(_file_cfg(tmp_path, comm), environ={})
+    run(conf, comm=comm)
+    comm.barrier()
+    if comm.rank == 0:
+        (conf.output.folder / RESTART_META).unlink()
+    comm.barrier()
+    run_post(conf, comm)  # unchanged: accepted
+    if comm.rank == 0:
+        write_recipe(tmp_path, dx=0.00025)
+    comm.barrier()
+    if rebuild:
+        build_geometry(conf.geometry, comm)
+    with pytest.raises(ConfigError, match="physics settings differ"):
+        run_post(conf, comm)
+
+
+def test_a_file_with_ukb_marker_names_gets_lv_and_rv(tmp_path):
+    import dataclasses
+
+    import cardiac_geometries as cg
+    from pulse.cli.config import CAVITY_MARKERS, FileGeometry
+
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    g = cg.mesh.biv_ellipsoid(tmp_path / "raw", char_length=1.0, comm=comm)
+    tags = {name: g.markers[name] for name in ("LV", "RV")}
+    markers = {f"{k}_ENDO" if k in tags else k: v for k, v in g.markers.items()}
+    dataclasses.replace(g, markers=markers, unit="mm").save(tmp_path / "ukb.h5")
+    comm.barrier()
+    geo = build_geometry(FileGeometry(path=tmp_path / "ukb.h5", fibers={"type": "none"}), comm)
+    assert {name: tuple(geo.markers[name]) for name in ("LV", "RV")} == {
+        name: tuple(tag) for name, tag in tags.items()
+    }
+    assert not {"LV_ENDO", "RV_ENDO"} & set(geo.markers)
+    assert [m for m in CAVITY_MARKERS if m in geo.markers] == ["LV", "RV"]

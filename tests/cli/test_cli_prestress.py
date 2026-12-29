@@ -25,7 +25,7 @@ from pulse.cli.config import ConfigError
 from pulse.cli.geometry import build_geometry
 from pulse.cli.overrides import load_config
 from pulse.cli.prestress import _install, build_prestress, cavity_volume, prestress_hash
-from pulse.cli.runner import LOADS, SolverFailure, build_simulation, run
+from pulse.cli.runner import LOADS, SolverFailure, build_mechanics, build_simulation, run
 
 pytest.importorskip("cardiac_geometries")
 
@@ -289,3 +289,58 @@ def test_prestress_hash_follows_the_geometry_recipe(tmp_path):
     first = prestress_hash(_cycle_conf(tmp_path, geometry))
     write_recipe(tmp_path, dx=0.00025)
     assert prestress_hash(_cycle_conf(tmp_path, geometry)) != first
+
+
+def test_a_renumbered_geometry_file_is_not_paired_with_the_old_cache(tmp_path):
+    """The cached u_pre is stored in the order of the file's cells. Another build of the same
+    recipe may order them differently: reading the old cache onto it scrambled the mesh."""
+    from test_cli_geometry import reorder_cells
+
+    recipe = '[generator]\ntype = "lv_ellipsoid"\nunit = "mm"\npsize_ref = 5.0\n'
+    write_file(tmp_path / "lv.toml", recipe)
+    geometry = {
+        "type": "file",
+        "path": "lv.h5",
+        "recipe": "lv.toml",
+        "fibers": {"type": "none"},
+    }
+    conf = load_config(
+        write_cfg(
+            tmp_path,
+            geometry=geometry,
+            bcs={"base_bc": "fixed", "dirichlet": []},
+            load=[],
+            prestress={"target": TARGET, "ramp_steps": 2},
+        ),
+        environ={},
+    )
+
+    def unloaded_volume():
+        parts = build_mechanics(conf)
+        return parts.prestress.hash, cavity_volume(conf, parts.geo, "ENDO")
+
+    imaged = cavity_volume(conf, build_geometry(conf.geometry), "ENDO")
+    first, volume = unloaded_volume()
+    assert volume < 0.99 * imaged
+    assert unloaded_volume()[0] == first  # the same file: the cache is reused
+    assert len(_entries(conf)) == 1
+    reorder_cells(conf.geometry.path)
+    second, again = unloaded_volume()
+    assert second != first
+    assert again == pytest.approx(volume, rel=1e-6)
+
+
+def test_build_mechanics_returns_the_reinflated_problem(tmp_path, lv_folder):
+    conf = _inflated_conf(tmp_path, lv_folder)
+    imaged = cavity_volume(conf, build_geometry(conf.geometry), "ENDO")
+    parts = build_mechanics(conf, fresh=True)
+    volume = cavity_volume(conf, parts.geo, "ENDO", u=parts.problem.u)
+    assert volume == pytest.approx(imaged, rel=1e-6)
+    (pressure,) = parts.problem.cavity_pressures
+    assert pressure.x.array[0] == pytest.approx(1000.0, rel=1e-3)
+    parts.coupling.initialize(conf.time.start_s())
+    assert parts.problem.solve()
+    # built to read a stored state into: unloaded, and it says so
+    parts = build_mechanics(conf)
+    assert parts.inflation is None
+    assert cavity_volume(conf, parts.geo, "ENDO", u=parts.problem.u) < 0.99 * imaged
