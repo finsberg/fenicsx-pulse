@@ -211,6 +211,10 @@ the unit the config gave if the file records none. `--restart` and `pulse post` 
 mesh or unit, and `[prestress]` computes the unloaded configuration again. Keep the built file
 with the results.
 
+The recipe may be edited while a run is going: the run keeps the one it started with. Jobs that
+run at the same time with different recipes need a `path` each; a job whose file is replaced by
+another recipe's while it reads it stops with an error.
+
 A file with the endocardia `LV_ENDO` and `RV_ENDO`, as a UKB mesh built from a recipe has, gets
 the names `LV` and `RV` here too.
 
@@ -710,7 +714,7 @@ sim = build_simulation(conf, coupling=my_coupling, hooks=[my_crossbridge_hook])
 `build_mechanics(conf, comm, *, geometry=, active_model=, monitor=, coupling=, fresh=, prepare=)`
 builds the geometry, material, boundary conditions, loads and problem, and returns a
 `MechanicsParts` (`geo`, `model`, `bcs`, `loads`, `coupling`, `problem`, `dt_constant`,
-`monitor`, `prestress`, `inflation`). It writes nothing into the output folder and makes no
+`monitor`, `prestress`, `inflation`, `physics_hash`). It writes nothing into the output folder and makes no
 simulation object, so a caller with its own time loop can use it:
 
 ```python

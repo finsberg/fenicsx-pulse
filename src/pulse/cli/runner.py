@@ -572,6 +572,9 @@ class MechanicsSimulation:
     hooks: list[Any] = field(default_factory=list)
     prestress: Any = None
     inflation: Any = None
+    #: Of the config as this was built. Not taken again later: it reads the files the config names
+    #: (a recipe, CSVs), which may be edited, for the next run, while this one runs.
+    physics_hash: str | None = None
     _last_saved: float = field(default=-np.inf, repr=False)
     _last_row: float = field(default=-np.inf, repr=False)
     _checkpoints: np.ndarray = field(default_factory=lambda: np.zeros(0), repr=False)
@@ -582,6 +585,8 @@ class MechanicsSimulation:
     def __post_init__(self) -> None:
         if isinstance(self.coupling, NoCoupling) and self.coupling.problem is None:
             self.coupling.attach(self.problem)
+        if self.physics_hash is None:
+            self.physics_hash = physics_hash(self.conf)
 
     @property
     def folder(self) -> Path:
@@ -814,7 +819,7 @@ class MechanicsSimulation:
                 "t": t,
                 "step": self.step_index,
                 "mesh": self.mesh,
-                "physics_hash": physics_hash(self.conf),
+                "physics_hash": self.physics_hash,
                 "geometry_file": self.geo.file_id,
                 "functions": [name for name, _ in functions],
                 "problem": self.problem.restart_metadata(),
@@ -942,6 +947,7 @@ class MechanicsParts:
     monitor: Any
     prestress: Any
     inflation: Any
+    physics_hash: str  # of the config as it was when the geometry was read
 
 
 def build_mechanics(
@@ -967,6 +973,7 @@ def build_mechanics(
     monitor = monitor if monitor is not None else NullMonitor()
     require_optional_packages(conf.load)
     geo = geometry if geometry is not None else build_geometry(conf.geometry, comm, prepare=prepare)
+    hashed = physics_hash(conf)  # now: the prestress may take long, and the files may change
     check_config_markers(conf, geo)
     prestress: PrestressResult | None = None
     if conf.prestress is not None:
@@ -1018,6 +1025,7 @@ def build_mechanics(
         monitor=monitor,
         prestress=prestress,
         inflation=inflation,
+        physics_hash=hashed,
     )
 
 
@@ -1062,6 +1070,7 @@ def build_simulation(
         hooks=list(hooks),
         prestress=parts.prestress,
         inflation=parts.inflation,
+        physics_hash=parts.physics_hash,
     )
 
 
@@ -1127,7 +1136,7 @@ def _run(sim: MechanicsSimulation, comm, restart: bool) -> Path:
         "restart": restart,
         "status": "running",
         # What `pulse post` compares with when the run stops before its first checkpoint
-        NAMESPACE: {"physics_hash": physics_hash(conf), "geometry_file": sim.geo.file_id},
+        NAMESPACE: {"physics_hash": sim.physics_hash, "geometry_file": sim.geo.file_id},
     }
     _write_json(folder / RUN_META, record, comm)
     try:

@@ -52,7 +52,9 @@ class CLIGeometry:
     cfun: dolfinx.mesh.MeshTags | None = None
     vfun: dolfinx.mesh.MeshTags | None = None
     unit: str | None = None  # the mesh's length unit; unset: the config's `geometry.unit`
-    file_id: str | None = None  # which mesh a geometry file holds (see `file_mesh_id`)
+    # Which mesh a geometry file holds (see `file_mesh_id`), and the unit the config gave if the
+    # file records none: that changes the mesh as much as its coordinates do.
+    file_id: str | None = None
 
     @property
     def mesh(self) -> dolfinx.mesh.Mesh:
@@ -353,6 +355,17 @@ def _geometry_of(g: Any, conf: GeometryConfig, unit: str | None) -> CLIGeometry:
     )
 
 
+def _up_to_date(conf: FileGeometry, comm: MPI.Intracomm) -> bool:
+    """Whether the file of ``conf`` was built from its recipe as it is now. Collective."""
+    from cardiac_geometries import recipe
+
+    assert conf.recipe is not None
+    try:
+        return recipe.up_to_date(conf.recipe, conf.path, comm)
+    except (ValueError, FileNotFoundError) as e:
+        raise ConfigError(f"geometry.recipe {conf.recipe}: {e}") from e
+
+
 def _prepare_file(conf: FileGeometry, comm: MPI.Intracomm, prepare: bool) -> Path:
     """The geometry file of ``conf``, built from its recipe first when that is stale.
 
@@ -360,7 +373,6 @@ def _prepare_file(conf: FileGeometry, comm: MPI.Intracomm, prepare: bool) -> Pat
     missing or stale file is a :class:`ConfigError` that points at ``pulse geometry``.
     """
     import cardiac_geometries as cg
-    from cardiac_geometries import recipe
 
     path = Path(conf.path)
     if conf.recipe is None:
@@ -370,11 +382,7 @@ def _prepare_file(conf: FileGeometry, comm: MPI.Intracomm, prepare: bool) -> Pat
                 "it from: make the file, or set `recipe` and run `pulse geometry`",
             )
         return path
-    try:
-        current = recipe.up_to_date(conf.recipe, path, comm)
-    except (ValueError, FileNotFoundError) as e:
-        raise ConfigError(f"geometry.recipe {conf.recipe}: {e}") from e
-    if current:
+    if _up_to_date(conf, comm):
         logger.info(f"Reusing {path}, built from {conf.recipe}")
         return path
     if not prepare:
@@ -393,10 +401,11 @@ def _prepare_file(conf: FileGeometry, comm: MPI.Intracomm, prepare: bool) -> Pat
 
 
 def _mesh_digest(path: Path) -> str:
-    """Hash of the node coordinates and the cells of a geometry file, in the file's order.
+    """Hash of the nodes, the cells and the functions (fibres) of a geometry file, in its order.
 
-    Not of the whole file: its metadata and fibres may differ between two builds of one mesh. A
-    file laid out in another way than io4dolfinx's h5py backend does is hashed whole.
+    Not of the whole file: the metadata and the order of the tags do not change what the stored
+    values mean. A file laid out in another way than io4dolfinx's h5py backend does is hashed
+    whole.
     """
     import h5py
 
@@ -424,28 +433,33 @@ def _mesh_digest(path: Path) -> str:
     return file_hash(path)
 
 
-def file_mesh_id(path: Path, comm: MPI.Intracomm, assumed_unit: str | None = None) -> str:
+def file_mesh_id(path: Path, comm: MPI.Intracomm) -> str:
     """Identifies the mesh in a geometry file, for what is stored in its numbering.
 
     results.h5, restart.h5 and a cached prestress hold their values in the order of the file's
     cells. A recipe does not determine that order: it depends on the number of ranks that built
-    the file and on the versions of gmsh and cardiac-geometriesx. ``assumed_unit`` is the length
-    unit the config gave for a file that records none; it changes the mesh as much as its
-    coordinates do.
+    the file and on the versions of gmsh and cardiac-geometriesx.
     """
     from .runner import _on_rank0
 
     ids: list[str] = []
     _on_rank0(comm, OSError, lambda: ids.append(_mesh_digest(Path(path))))
-    mesh_id = comm.bcast(ids[0] if comm.rank == 0 else None, root=0)
-    return mesh_id if assumed_unit is None else f"{mesh_id}:{assumed_unit}"
+    return comm.bcast(ids[0] if comm.rank == 0 else None, root=0)
 
 
 def _from_file(conf: FileGeometry, comm: MPI.Intracomm, prepare: bool) -> CLIGeometry:
     import cardiac_geometries as cg
 
     path = _prepare_file(conf, comm, prepare)
+    mesh_id = file_mesh_id(path, comm)
     g = cg.geometry.Geometry.from_file(comm=comm, path=path)
+    # Another job with the same `path` may have replaced the file since it was prepared. The same
+    # mesh again (jobs sharing one recipe) is fine; another one must not pass for this recipe's.
+    if file_mesh_id(path, comm) != mesh_id or (conf.recipe and not _up_to_date(conf, comm)):
+        raise ConfigError(
+            f"Geometry file {path} or its recipe changed while the file was read. Jobs that run "
+            "at the same time with different recipes need a geometry.path each",
+        )
     unit = g.unit
     assumed_unit = None
     if unit is None:
@@ -460,7 +474,7 @@ def _from_file(conf: FileGeometry, comm: MPI.Intracomm, prepare: bool) -> CLIGeo
             stacklevel=3,
         )
     geo = _geometry_of(g, conf, unit)
-    geo.file_id = file_mesh_id(path, comm, assumed_unit)
+    geo.file_id = mesh_id if assumed_unit is None else f"{mesh_id}:{assumed_unit}"
     return geo
 
 

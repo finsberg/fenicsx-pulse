@@ -766,3 +766,76 @@ def test_a_file_with_ukb_marker_names_gets_lv_and_rv(tmp_path):
     }
     assert not {"LV_ENDO", "RV_ENDO"} & set(geo.markers)
     assert [m for m in CAVITY_MARKERS if m in geo.markers] == ["LV", "RV"]
+
+
+@pytest.mark.parametrize("edit", ["another recipe", "half-saved"])
+def test_checkpoints_keep_the_recipe_the_run_started_with(tmp_path, edit):
+    """The recipe is edited for the next run while this one is going."""
+    from pulse.cli.postprocess import run_post
+    from pulse.cli.runner import build_simulation, run
+
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    conf = load_config(_file_cfg(tmp_path, comm), environ={})
+    sim = build_simulation(conf, comm, fresh=True)
+    sim.start()
+    sim.save()
+    sim.step(conf.time.dt_s())
+    sim.save()
+    comm.barrier()
+    if comm.rank == 0:
+        if edit == "half-saved":
+            conf.geometry.recipe.write_text("[generator")
+        else:
+            write_recipe(tmp_path, dx=0.00025)
+    comm.barrier()
+    sim.checkpoint()
+    comm.barrier()
+    if comm.rank == 0:
+        write_recipe(tmp_path)
+    comm.barrier()
+    run_post(conf, comm)
+    run(conf, restart=True, comm=comm)
+
+
+@pytest.mark.parametrize("when", ["before the read", "during the read"])
+@pytest.mark.parametrize("same", [True, False])
+def test_a_file_replaced_by_another_job(tmp_path, monkeypatch, when, same):
+    """Two jobs with one `path`: another recipe's mesh is refused, the same mesh is not."""
+    import shutil
+
+    import cardiac_geometries as cg
+    from pulse.cli import geometry
+
+    comm = MPI.COMM_WORLD
+    tmp_path = comm.bcast(tmp_path, root=0)
+    other = tmp_path / "other"
+    if comm.rank == 0:
+        other.mkdir()
+        write_recipe(tmp_path)
+        write_recipe(other, dx=0.0005 if same else 0.00025)
+    comm.barrier()
+    cg.build(other / "slab.toml", other / "slab.h5", comm)
+
+    def replacing(function):
+        def wrapped(*args, **kwargs):
+            out = function(*args, **kwargs)
+            comm.barrier()
+            if comm.rank == 0:
+                shutil.copy(other / "slab.h5", tmp_path / "slab.h5")
+            comm.barrier()
+            return out
+
+        return wrapped
+
+    if when == "before the read":
+        monkeypatch.setattr(geometry, "_prepare_file", replacing(geometry._prepare_file))
+    else:
+        from_file = cg.geometry.Geometry.from_file
+        build_geometry(file_conf(tmp_path), comm)  # cg.build reads through from_file too
+        monkeypatch.setattr(cg.geometry.Geometry, "from_file", staticmethod(replacing(from_file)))
+    if same:
+        assert n_cells(build_geometry(file_conf(tmp_path), comm)) > 0
+    else:
+        with pytest.raises(ConfigError, match=r"geometry\.path each"):
+            build_geometry(file_conf(tmp_path), comm)
