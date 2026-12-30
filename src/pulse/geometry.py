@@ -661,7 +661,8 @@ class AxisymmetricHeartGeometry(HeartGeometry):
         if not isinstance(u, dolfinx.fem.Function):
             raise TypeError("Displacement field must be a dolfinx.fem.Function")
         V = u.function_space
-        scalar = V.ufl_element().sub_elements[0]
+        # ufl types the sub elements as its abstract base; a basix element's are basix's.
+        scalar = typing.cast(basix.ufl._ElementBase, V.ufl_element().sub_elements[0])
         V_meridian = dolfinx.fem.functionspace(
             V.mesh,
             basix.ufl.blocked_element(scalar, shape=(2,)),

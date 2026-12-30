@@ -61,7 +61,7 @@ from ..units import mesh_factor
 from .bcs import build_bcs
 from .config import CAVITY_MARKERS, Config, ConfigError, coupled_markers, si
 from .coupling import build_coupling
-from .geometry import CLIGeometry, build_geometry, check_markers
+from .geometry import CLIGeometry, build_geometry, check_markers, mesh_unit
 from .loads import LoadSet, build_loads, make_load_variables, require_optional_packages
 from .log import add_logfile_handler, remove_logfile_handlers
 from .model import build_model
@@ -147,6 +147,35 @@ def _write_json(path: Path, data: dict, comm) -> None:
         os.replace(tmp, path)
 
     _on_rank0(comm, OSError, write)
+
+
+def check_geometry_file(folder: Path, geo: CLIGeometry, comm) -> None:
+    """Refuse to read ``folder``'s results or checkpoints onto another mesh than they were
+    written on: a geometry file that was rebuilt (its cells may be ordered differently, even from
+    the same recipe) or read with another unit. Collective.
+
+    Nothing is recorded for geometries that are not files, nor by older versions.
+    """
+
+    def check() -> None:
+        for name in (RESTART_META, RUN_META):
+            path = folder / name
+            if not path.is_file():
+                continue
+            recorded = json.loads(path.read_text()).get(NAMESPACE, {}).get("geometry_file")
+            if recorded is None or geo.file_id is None:
+                continue
+            if recorded != geo.file_id:
+                raise ConfigError(
+                    f"The mesh of the geometry file differs from the one {folder} was written "
+                    "with: the file was rebuilt or replaced since (which can order its cells "
+                    "differently, also from the same recipe), or geometry.unit changed for a "
+                    "file that records no unit. Put the original file back, or run again with "
+                    "--overwrite",
+                )
+            return
+
+    _on_rank0(comm, ConfigError, check)
 
 
 def _remove_artifacts(folder: Path) -> None:
@@ -443,6 +472,12 @@ def check_config_markers(conf: Config, geo: CLIGeometry) -> None:
     Load and boundary-condition markers must exist and be facet markers (dim = tdim - 1);
     ``postprocess.vertex_tags`` must name vertex markers (dim 0). Run before anything is wiped.
     """
+    unit = mesh_unit(conf, geo)
+    if coupled_markers(conf.circulation) and unit != "m":
+        raise ConfigError(
+            f"circulation.type = {conf.circulation.type!r} needs a mesh in metres (cavity "
+            f"volumes and pressures are SI), but the geometry's unit is {unit!r}",
+        )
     facet_dim = geo.mesh.topology.dim - 1
     for what, names in required_markers(conf).items():
         check_markers(geo, names, what)
@@ -464,14 +499,14 @@ def check_config_markers(conf: Config, geo: CLIGeometry) -> None:
             )
 
 
-def problem_parameters(conf: Config) -> dict[str, Any]:
+def problem_parameters(conf: Config, geo: CLIGeometry) -> dict[str, Any]:
     """The StaticProblem parameters that the config sections ``[problem]`` etc. set."""
     defaults = pulse.StaticProblem.default_parameters()
     return {
         "u_space": conf.problem.u_space,
         "p_space": conf.problem.p_space,
         "rigid_body_constraint": conf.problem.rigid_body_constraint,
-        "mesh_unit": conf.geometry.unit,
+        "mesh_unit": mesh_unit(conf, geo),
         "base_bc": pulse.BaseBC(conf.bcs.base_bc),
         "base_marker": conf.bcs.base_marker,
         "petsc_options": {**defaults["petsc_options"], **conf.solver.petsc_options},
@@ -494,7 +529,7 @@ def build_problem(
     coupling = coupling if coupling is not None else NoCoupling()
     cavities = coupling.cavities(geo.mesh)  # first: problem_kwargs may use what it creates
     extra = dict(coupling.problem_kwargs())
-    parameters = problem_parameters(conf)
+    parameters = problem_parameters(conf, geo)
     parameters.update(extra.pop("parameters", {}))
     kwargs = dict(
         model=model,
@@ -537,6 +572,9 @@ class MechanicsSimulation:
     hooks: list[Any] = field(default_factory=list)
     prestress: Any = None
     inflation: Any = None
+    #: Of the config as this was built. Not taken again later: it reads the files the config names
+    #: (a recipe, CSVs), which may be edited, for the next run, while this one runs.
+    physics_hash: str | None = None
     _last_saved: float = field(default=-np.inf, repr=False)
     _last_row: float = field(default=-np.inf, repr=False)
     _checkpoints: np.ndarray = field(default_factory=lambda: np.zeros(0), repr=False)
@@ -547,6 +585,8 @@ class MechanicsSimulation:
     def __post_init__(self) -> None:
         if isinstance(self.coupling, NoCoupling) and self.coupling.problem is None:
             self.coupling.attach(self.problem)
+        if self.physics_hash is None:
+            self.physics_hash = physics_hash(self.conf)
 
     @property
     def folder(self) -> Path:
@@ -555,6 +595,11 @@ class MechanicsSimulation:
     @property
     def comm(self):
         return self.geo.mesh.comm
+
+    @property
+    def mesh_unit(self) -> str:
+        """The mesh's length unit (a file geometry's own, else ``[geometry] unit``)."""
+        return mesh_unit(self.conf, self.geo)
 
     def _tol(self) -> float:
         return 1e-9 * self.conf.time.dt_s()
@@ -572,7 +617,7 @@ class MechanicsSimulation:
 
     def volumes(self) -> dict[str, float]:
         """Cavity volumes in m^3 (summed over ranks: HeartGeometry.volume is rank-local)."""
-        factor = mesh_factor(self.conf.geometry.unit) ** 3
+        factor = mesh_factor(self.mesh_unit) ** 3
         out = {}
         for marker in self.cavity_markers():
             volume = self.geo.geometry.volume(marker, u=self.problem.u)
@@ -774,7 +819,8 @@ class MechanicsSimulation:
                 "t": t,
                 "step": self.step_index,
                 "mesh": self.mesh,
-                "physics_hash": physics_hash(self.conf),
+                "physics_hash": self.physics_hash,
+                "geometry_file": self.geo.file_id,
                 "functions": [name for name, _ in functions],
                 "problem": self.problem.restart_metadata(),
                 "coupling": {
@@ -827,6 +873,7 @@ class MechanicsSimulation:
         may be numbered differently from the one that wrote the files already there.
         """
         folder = self.folder
+        check_geometry_file(folder, self.geo, self.comm)
         meta = json.loads((folder / RESTART_META).read_text())[NAMESPACE]
         functions = self.restart_functions()
         names = [name for name, _ in functions]
@@ -886,7 +933,24 @@ class MechanicsSimulation:
         logger.info(f"Restarting from t={t} s (step {self.step_index})")
 
 
-def build_simulation(
+@dataclass(slots=True)
+class MechanicsParts:
+    """What :func:`build_mechanics` returns: the mechanics, without the simulation object."""
+
+    geo: CLIGeometry
+    model: Any
+    bcs: Any
+    loads: LoadSet
+    coupling: Any
+    problem: Any
+    dt_constant: Any
+    monitor: Any
+    prestress: Any
+    inflation: Any
+    physics_hash: str  # of the config as it was when the geometry was read
+
+
+def build_mechanics(
     conf: Config,
     comm=MPI.COMM_WORLD,
     *,
@@ -894,19 +958,22 @@ def build_simulation(
     active_model: Any = None,
     monitor: Any = None,
     coupling: Any = None,
-    hooks: Sequence[Any] = (),
     fresh: bool = False,
-) -> MechanicsSimulation:
-    """Build geometry, model, BCs, loads and problem. ``geometry``/``active_model``/``monitor``
-    may be injected (simcardemsx); an injected active model replaces ``[active]``.
-    ``coupling`` replaces ``[circulation]``; ``hooks`` are advanced, committed and rolled back
-    with every step (see ``pulse.coupling.StepHook``). ``fresh`` marks a new run (not a restart
-    or post-processing): a missing prestress cache is then expected, not warned about, and the
-    chambers are re-inflated; ``start()`` refuses a run with ``inflate_steps > 0`` built without
-    it."""
+    prepare: bool = True,
+) -> MechanicsParts:
+    """Build geometry, model, BCs, loads and problem, and nothing else: no output folder, no
+    simulation object. ``geometry``/``active_model``/``monitor`` may be injected (simcardemsx);
+    an injected active model replaces ``[active]`` and ``coupling`` replaces ``[circulation]``.
+    ``fresh`` marks a new run (not a restart or post-processing): a missing prestress cache is
+    then expected, not warned about, and with ``prestress.inflate_steps > 0`` the chambers are
+    re-inflated: the returned problem is in the imaged state. Without ``fresh`` it is in the
+    unloaded state, for a stored state to be read into, and ``inflation`` is None.
+
+    The coupling is not initialized: call ``parts.coupling.initialize(t0)`` before stepping."""
     monitor = monitor if monitor is not None else NullMonitor()
     require_optional_packages(conf.load)
-    geo = geometry if geometry is not None else build_geometry(conf.geometry, comm)
+    geo = geometry if geometry is not None else build_geometry(conf.geometry, comm, prepare=prepare)
+    hashed = physics_hash(conf)  # now: the prestress may take long, and the files may change
     check_config_markers(conf, geo)
     prestress: PrestressResult | None = None
     if conf.prestress is not None:
@@ -945,18 +1012,65 @@ def build_simulation(
             )
     problem, dt_constant = build_problem(conf, geo, model, bcs, monitor=monitor, coupling=coupling)
     coupling.attach(problem)
-    return MechanicsSimulation(
-        conf=conf,
+    if inflation is not None:
+        inflation.apply(problem)
+    return MechanicsParts(
         geo=geo,
-        problem=problem,
+        model=model,
+        bcs=bcs,
         loads=loads,
-        t=conf.time.start_s(),
+        coupling=coupling,
+        problem=problem,
         dt_constant=dt_constant,
         monitor=monitor,
-        coupling=coupling,
-        hooks=list(hooks),
         prestress=prestress,
         inflation=inflation,
+        physics_hash=hashed,
+    )
+
+
+def build_simulation(
+    conf: Config,
+    comm=MPI.COMM_WORLD,
+    *,
+    geometry: CLIGeometry | None = None,
+    active_model: Any = None,
+    monitor: Any = None,
+    coupling: Any = None,
+    hooks: Sequence[Any] = (),
+    fresh: bool = False,
+    prepare: bool = True,
+) -> MechanicsSimulation:
+    """Build geometry, model, BCs, loads and problem. ``geometry``/``active_model``/``monitor``
+    may be injected (simcardemsx); an injected active model replaces ``[active]``.
+    ``coupling`` replaces ``[circulation]``; ``hooks`` are advanced, committed and rolled back
+    with every step (see ``pulse.coupling.StepHook``). ``fresh`` marks a new run (not a restart
+    or post-processing): a missing prestress cache is then expected, not warned about, and the
+    chambers are re-inflated; ``start()`` refuses a run with ``inflate_steps > 0`` built without
+    it."""
+    parts = build_mechanics(
+        conf,
+        comm,
+        geometry=geometry,
+        active_model=active_model,
+        monitor=monitor,
+        coupling=coupling,
+        fresh=fresh,
+        prepare=prepare,
+    )
+    return MechanicsSimulation(
+        conf=conf,
+        geo=parts.geo,
+        problem=parts.problem,
+        loads=parts.loads,
+        t=conf.time.start_s(),
+        dt_constant=parts.dt_constant,
+        monitor=parts.monitor,
+        coupling=parts.coupling,
+        hooks=list(hooks),
+        prestress=parts.prestress,
+        inflation=parts.inflation,
+        physics_hash=parts.physics_hash,
     )
 
 
@@ -965,6 +1079,7 @@ def run(
     *,
     restart: bool = False,
     overwrite: bool = False,
+    prepare: bool = True,
     comm=MPI.COMM_WORLD,
 ) -> Path:
     """Run the simulation described by ``conf``; return the output folder.
@@ -982,11 +1097,19 @@ def run(
         else None
     )
     try:
-        sim = build_simulation(conf, comm, monitor=monitor, fresh=not restart)
+        sim = build_simulation(
+            conf,
+            comm,
+            monitor=monitor,
+            fresh=not restart,
+            prepare=prepare,
+        )
     except (ConfigError, SolverFailure):
         raise
     except Exception as e:
         raise SolverFailure(f"Setting up the simulation failed: {e!r}") from e
+    if restart:  # before anything in the folder changes
+        check_geometry_file(folder, sim.geo, comm)
     apply_output(conf, action, comm)
     add_logfile_handler(folder, comm=comm)
     try:
@@ -1012,6 +1135,8 @@ def _run(sim: MechanicsSimulation, comm, restart: bool) -> Path:
         "start": datetime.datetime.now().isoformat(),
         "restart": restart,
         "status": "running",
+        # What `pulse post` compares with when the run stops before its first checkpoint
+        NAMESPACE: {"physics_hash": sim.physics_hash, "geometry_file": sim.geo.file_id},
     }
     _write_json(folder / RUN_META, record, comm)
     try:

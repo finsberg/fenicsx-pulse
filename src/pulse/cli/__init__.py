@@ -9,11 +9,14 @@ import logging
 import shutil
 import sys
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import TYPE_CHECKING, Optional, Sequence
 
 from mpi4py import MPI
 
 from .log import setup_logging
+
+if TYPE_CHECKING:  # for mypy only: these load lazily (see __getattr__)
+    from .runner import MechanicsParts, build_mechanics, build_simulation
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +117,12 @@ def setup_parser() -> argparse.ArgumentParser:
     _add_config_args(run)
     run.add_argument("--restart", action="store_true", help="Continue from the last checkpoint")
     run.add_argument("--overwrite", action="store_true", help="Replace existing results")
+    run.add_argument(
+        "--no-prepare",
+        action="store_true",
+        help="Do not build a geometry file from its recipe: refuse a missing or stale one "
+        "(`pulse geometry` builds it)",
+    )
     run.add_argument(
         "--output-folder",
         type=Path,
@@ -217,13 +226,21 @@ def _dispatch(args: dict, comm) -> None:
         where = ""
         if conf.geometry.type == "folder":
             where = f" (loaded from {conf.geometry.folder})"
+        elif conf.geometry.type == "file":
+            where = f" (read from {conf.geometry.path})"
         elif conf.geometry.type in GENERATED_GEOMETRY_TYPES:
             where = f" (cached in {cache_folder(conf.geometry)})"
         logger.info(f"Geometry ready: {n_cells} cells, markers {sorted(geo.markers)}{where}")
     elif command == "run":
         from .runner import run
 
-        run(conf, comm=comm, restart=args["restart"], overwrite=args["overwrite"])
+        run(
+            conf,
+            comm=comm,
+            restart=args["restart"],
+            overwrite=args["overwrite"],
+            prepare=not args["no_prepare"],
+        )
     elif command == "post":
         from .postprocess import run_post
 
@@ -288,4 +305,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     return EXIT_OK
 
 
-__all__ = ["main"]
+__all__ = ["main", "build_mechanics", "build_simulation", "MechanicsParts"]
+
+
+def __getattr__(name: str):
+    # Lazy: the runner needs the ``cli`` extra and dolfinx, which ``pulse.cli`` must not import
+    # at module load (the argument parser runs first and reports a missing extra).
+    if name in ("build_mechanics", "build_simulation", "MechanicsParts"):
+        from . import runner
+
+        return getattr(runner, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

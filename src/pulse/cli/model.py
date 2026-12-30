@@ -78,13 +78,19 @@ def _cell_tag(geo: CLIGeometry, marker: str) -> int:
 
 
 def _region_function(geo: CLIGeometry, conf: MaterialConfig, name: str, base: float) -> Any:
-    """A piecewise-constant Function: ``base`` everywhere, region values on their cells."""
+    """A piecewise-constant Function: ``base`` everywhere, region values on their cells.
+
+    A region with ``scale`` gives a pressure-like parameter ``scale * base``.
+    """
     import scifem
 
     if geo.cfun is None:
         raise ConfigError("material.region needs a geometry with cell markers (cfun)")
-    regions = [r for r in conf.region if name in r.values()]
-    tags = [_cell_tag(geo, r.marker) for r in regions]
+    is_pressure = name in conf.PRESSURE_FIELDS
+    regions = [
+        r for r in conf.region if name in r.values() or (r.scale is not None and is_pressure)
+    ]
+    tags = [[_cell_tag(geo, m) for m in r.marker_list()] for r in regions]
     # The simple-function space needs a patch for every local cell, ghosts included, but cfun may
     # tag only some cells (e.g. only owned ones in parallel): untagged cells keep ``base``.
     cell_map = geo.mesh.topology.index_map(geo.mesh.topology.dim)
@@ -92,20 +98,29 @@ def _region_function(geo: CLIGeometry, conf: MaterialConfig, name: str, base: fl
     indices = np.arange(n_owned + cell_map.num_ghosts, dtype=np.int32)
     values = np.zeros_like(indices)
     tagged, owned = geo.cfun.indices, geo.cfun.indices < n_owned
-    for k, tag in enumerate(tags, start=1):
-        values[tagged[geo.cfun.values == tag]] = k
-    local_hits = [int(np.sum((geo.cfun.values == tag) & owned)) for tag in tags]
-    hits = geo.mesh.comm.allreduce(np.array(local_hits), op=MPI.SUM)
-    for region, count in zip(regions, np.atleast_1d(hits)):
-        if count == 0:
-            raise ConfigError(f"material.region: no cells carry marker {region.marker!r}")
-    region_tags = dolfinx.mesh.meshtags(geo.mesh, geo.mesh.topology.dim, indices, values)
-    V = scifem.create_space_of_simple_functions(geo.mesh, region_tags, list(range(len(tags) + 1)))
+    for k, region_tags in enumerate(tags, start=1):
+        for tag in region_tags:
+            values[tagged[geo.cfun.values == tag]] = k
+    for region, region_tags in zip(regions, tags):
+        local_hits = [int(np.sum((geo.cfun.values == tag) & owned)) for tag in region_tags]
+        hits = geo.mesh.comm.allreduce(np.array(local_hits), op=MPI.SUM)
+        for marker, count in zip(region.marker_list(), np.atleast_1d(hits)):
+            if count == 0:
+                raise ConfigError(f"material.region: no cells carry marker {marker!r}")
+    region_tags_mt = dolfinx.mesh.meshtags(geo.mesh, geo.mesh.topology.dim, indices, values)
+    V = scifem.create_space_of_simple_functions(
+        geo.mesh,
+        region_tags_mt,
+        list(range(len(tags) + 1)),
+    )
     f = dolfinx.fem.Function(V)
     f.x.array[0] = base
     for k, region in enumerate(regions, start=1):
-        value = region.values()[name]
-        f.x.array[k] = _as_kpa(value) if name in conf.PRESSURE_FIELDS else float(value)
+        if region.scale is not None:
+            f.x.array[k] = region.scale * base
+        else:
+            value = region.values()[name]
+            f.x.array[k] = _as_kpa(value) if is_pressure else float(value)
     return f
 
 
@@ -121,6 +136,8 @@ def build_material(conf: MaterialConfig, geo: CLIGeometry) -> Any:
                 f"material.type = {conf.type!r} needs a fibre field; set geometry.fibers",
             )
     regional = {name for r in conf.region for name in r.values()}
+    if any(r.scale is not None for r in conf.region):
+        regional |= set(conf.PRESSURE_FIELDS)
     for name, value in _base_values(conf).items():
         is_pressure = name in conf.PRESSURE_FIELDS
         base = _as_kpa(value) if is_pressure else float(value)  # type: ignore[arg-type]

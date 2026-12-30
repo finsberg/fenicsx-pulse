@@ -149,6 +149,45 @@ class FolderGeometry(_GeometryBase):
     fibers: FibersConfig = Field(default_factory=FromGeometryFibers)
 
 
+class FileGeometry(_GeometryBase):
+    """A cardiac-geometriesx geometry file, optionally built from a recipe.
+
+    With a `recipe` the file is built (or rebuilt, when the recipe or a file it reads changed)
+    by `pulse geometry` and `pulse run`, and `pulse run --no-prepare` refuses a stale one. The
+    file's own length unit is the truth: `unit` need not be given, and a `unit` that differs
+    from the file's is warned about and ignored.
+    """
+
+    type: Literal["file"] = "file"
+    path: Path = Field(description="The geometry file (.h5), relative to the config's folder")
+    recipe: Path | None = Field(
+        default=None,
+        description="A cardiac-geometriesx recipe (TOML), relative to the config's folder. The "
+        "file at `path` is built from it by `pulse geometry` when missing or out of date",
+    )
+    unit: str | None = Field(  # type: ignore[assignment]
+        default=None,
+        description="Length unit of the mesh coordinates. Unset: the file's own, which is used "
+        "in any case (a different value here only gives a warning)",
+    )
+    fibers: FibersConfig = Field(default_factory=FromGeometryFibers)
+
+    @field_validator("unit")
+    @classmethod
+    def _is_length(cls, v: str | None) -> str | None:  # type: ignore[override]
+        return None if v is None else _check_unit_name(v, "m", "geometry.unit")
+
+    @field_validator("scale")
+    @classmethod
+    def _no_scale(cls, v: float) -> float:
+        if v != 1.0:
+            raise ValueError(
+                "geometry.scale is not supported for type = 'file': the file's coordinates are "
+                "used as they are (rescale the file, or its recipe)",
+            )
+        return v
+
+
 class BoxGeometry(_GeometryBase):
     """Builtin box; facets tagged X0, X1, Y0, Y1, Z0, Z1 (values 1..6)."""
 
@@ -168,6 +207,22 @@ class _FiberAngles(_GeometryBase):
     fiber_angle_epi: float = -60.0
     fiber_space: str = "P_1"
     fibers: FibersConfig = Field(default_factory=FromGeometryFibers)
+
+
+class SlabGeometry(_FiberAngles):
+    """cardiac_geometries.mesh.slab; beat's 20 x 7 x 3 mm slab, written in metres.
+
+    Unlike the other generated types, ``unit`` is passed to the generator, so the file records it.
+    """
+
+    type: Literal["slab"] = "slab"
+    lx: float = 0.02
+    ly: float = 0.007
+    lz: float = 0.003
+    dx: float = 0.001
+
+    def generator_kwargs(self) -> dict[str, Any]:
+        return {**super().generator_kwargs(), "unit": self.unit}
 
 
 class LVEllipsoidGeometry(_FiberAngles):
@@ -239,9 +294,10 @@ class UKBGeometry(_FiberAngles):
     )
 
 
-GENERATED_GEOMETRY_TYPES = ("lv_ellipsoid", "biv_ellipsoid", "cylinder", "ukb")
+GENERATED_GEOMETRY_TYPES = ("slab", "lv_ellipsoid", "biv_ellipsoid", "cylinder", "ukb")
 # config type -> cardiac_geometries.mesh function name
 GENERATORS = {
+    "slab": "slab",
     "lv_ellipsoid": "lv_ellipsoid",
     "biv_ellipsoid": "biv_ellipsoid",
     "cylinder": "cylinder_D_shaped",
@@ -253,7 +309,9 @@ CAVITY_MARKERS = ("ENDO", "LV", "RV")
 GeometryConfig = Annotated[
     Union[
         FolderGeometry,
+        FileGeometry,
         BoxGeometry,
+        SlabGeometry,
         LVEllipsoidGeometry,
         BiVEllipsoidGeometry,
         CylinderGeometry,
@@ -266,11 +324,43 @@ GeometryConfig = Annotated[
 
 
 class MaterialRegion(BaseModel):
-    """Per-cell-marker overrides: ``marker`` plus any parameter of the enclosing material."""
+    """Per-cell-marker overrides: ``marker`` or ``markers``, plus either any parameter of the
+    enclosing material or ``scale``."""
 
     model_config = ConfigDict(extra="allow")
 
-    marker: str = Field(description="Cell marker name, or an integer cell tag value (e.g. AHA)")
+    marker: str | None = Field(
+        default=None,
+        description="Cell marker name, or an integer cell tag value (e.g. AHA)",
+    )
+    markers: list[str] | None = Field(
+        default=None,
+        description="Several cell markers sharing these values (instead of marker)",
+    )
+    scale: float | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "Multiplies every pressure-like parameter of the material on these cells; it scales "
+            "the material's base value, not a value set by another region"
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _check_markers_and_scale(self) -> "MaterialRegion":
+        if (self.marker is None) == (self.markers is None):
+            raise ValueError("material.region needs exactly one of marker and markers")
+        if self.markers is not None and not self.markers:
+            raise ValueError("material.region.markers must not be empty")
+        if self.scale is not None and self.values():
+            raise ValueError(
+                "material.region: scale cannot be combined with explicit values "
+                f"{sorted(self.values())}",
+            )
+        return self
+
+    def marker_list(self) -> list[str]:
+        return list(self.markers) if self.markers is not None else [str(self.marker)]
 
     def values(self) -> dict[str, Any]:
         return dict(self.model_extra or {})
@@ -1005,7 +1095,9 @@ class Config(_Base):
                     )
         circulation = self.circulation
         coupled = coupled_markers(circulation)
-        if coupled and self.geometry.unit != "m":
+        # A file geometry's unit is the file's: a different one in the config only warns, and
+        # the unit check runs once the file is read (runner.check_config_markers).
+        if coupled and self.geometry.type != "file" and self.geometry.unit != "m":
             raise ValueError(
                 f"circulation.type = {circulation.type!r} needs geometry.unit = 'm' (cavity "
                 f"volumes and pressures are SI), got {self.geometry.unit!r}",

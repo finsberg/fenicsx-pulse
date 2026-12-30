@@ -19,6 +19,7 @@ from pulse.cli.runner import (
     RUN_META,
     SolverFailure,
     _on_rank0,
+    build_mechanics,
     build_simulation,
     read_result_times,
     run,
@@ -367,3 +368,42 @@ def test_failed_performance_summary_write_does_not_mask_outcome(tmp_path, monkey
     monkeypatch.setattr(pulse.StaticProblem, "solve", lambda self, *a, **k: False)
     with pytest.raises(SolverFailure, match="(?i)newton|converge|fail"):
         run(conf, overwrite=True)
+
+
+def test_build_mechanics_writes_nothing_into_the_output_folder(tmp_path):
+    folder = tmp_path / "does_not_exist"
+    conf = load_config(write_cfg(tmp_path, output={"folder": str(folder)}), environ={})
+    parts = build_mechanics(conf)
+    assert parts.problem is not None
+    assert not folder.exists()
+
+
+def test_build_simulation_is_build_mechanics_plus_the_simulation(tmp_path, monkeypatch):
+    from pulse.cli import runner
+    from pulse.coupling import NoCoupling
+
+    seen = []
+    real = runner.build_mechanics
+
+    def spy(*args, **kwargs):
+        parts = real(*args, **kwargs)
+        seen.append(parts)
+        return parts
+
+    monkeypatch.setattr(runner, "build_mechanics", spy)
+    conf = load_config(write_cfg(tmp_path), environ={})
+    coupling, active = NoCoupling(), pulse.Passive()
+    sim = build_simulation(conf, coupling=coupling, active_model=active)
+    (parts,) = seen
+    assert sim.problem is parts.problem
+    assert sim.loads is parts.loads
+    assert sim.coupling is parts.coupling is coupling
+    assert sim.problem.model.active is active
+
+
+def test_build_mechanics_takes_an_active_model(tmp_path):
+    conf = load_config(write_cfg(tmp_path), environ={})
+    active = pulse.Passive()
+    parts = build_mechanics(conf, active_model=active)
+    assert parts.problem.model.active is active
+    assert parts.model is parts.problem.model

@@ -177,3 +177,36 @@ def test_output_intervals_must_be_multiples_of_dt(tmp_path, field):
     with pytest.raises(ValidationError, match=f"output.{field}.*multiple of"):
         _config(tmp_path, output={field: "0.15 s"})
     _config(tmp_path, output={field: "0.3 s"})
+
+
+def test_region_needs_exactly_one_of_marker_and_markers(tmp_path):
+    def ho(region):
+        return {"type": "holzapfel_ogden", "region": [region]}
+
+    conf = _config(tmp_path, material=ho({"markers": ["1", "2"], "scale": 3}))
+    assert conf.material.region[0].marker_list() == ["1", "2"]
+    assert conf.material.region[0].scale == 3
+    with pytest.raises(ValidationError, match="exactly one"):
+        _config(tmp_path, material=ho({"marker": "1", "markers": ["2"], "scale": 3}))
+    with pytest.raises(ValidationError, match="exactly one"):
+        _config(tmp_path, material=ho({"scale": 3}))
+    with pytest.raises(ValidationError):
+        _config(tmp_path, material=ho({"marker": "1", "scale": 0}))
+
+
+def test_scale_with_explicit_values_is_refused(tmp_path):
+    region = {"marker": "1", "scale": 2, "a": "1 kPa"}
+    with pytest.raises(ValidationError, match="scale"):
+        _config(tmp_path, material={"type": "holzapfel_ogden", "region": [region]})
+
+
+def test_the_reference_renders_class_docs_as_prose_and_hides_unused_fields():
+    from pulse.cli.config_reference import render_reference
+
+    text = render_reference()
+    assert not [
+        line for line in text.splitlines() if line.startswith("    ") and not line.startswith("|")
+    ]
+    section = text.split("### FileGeometry")[1].split("###")[0]
+    assert "| `path` |" in section
+    assert "| `folder` |" not in section

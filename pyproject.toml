@@ -30,13 +30,13 @@ cli = [
     "pydantic>=2",
     "pydantic-pint",
     "toml",
-    "cardiac-geometriesx>=0.24.0",
+    "cardiac-geometriesx>=0.25.0",
     "io4dolfinx[h5py]>=2.3",
 ]
 test = [
     "pytest",
     "pytest-cov",
-    "cardiac-geometriesx>=0.24.0",
+    "cardiac-geometriesx>=0.25.0",
     "gotranx",
     "fenicsx-pulse[cli]",
 ]
@@ -51,7 +51,7 @@ dev = [
     "fenicsx-pulse[docs]",
 ]
 demo = [
-    "cardiac-geometriesx>=0.24.0",
+    "cardiac-geometriesx>=0.25.0",
     "fenicsx-ldrb",
     "circulation",
     "gotranx",
@@ -75,6 +75,8 @@ docs = [
    # finished files. It brings its own ffmpeg, so nothing has to be installed
    # outside Python.
    "imageio-ffmpeg",
+   # sphinx-codeautolink imports `pulse.cli` to link the examples in docs/cli.md.
+   "fenicsx-pulse[cli]",
    "fenicsx-pulse[demo]",
    "sphinx-codeautolink",
    "sphinxcontrib-bibtex",
@@ -148,6 +150,8 @@ module = [
     "gotranx.*",
     "circulation",
     "circulation.*",
+    "beat",
+    "beat.*",
     "scipy",
     "scipy.*",
 ]

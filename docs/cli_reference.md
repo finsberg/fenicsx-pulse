@@ -16,6 +16,25 @@ Quantities are strings with units, e.g. `"1 kPa"`.
 | `type` | 'folder' | `'folder'` |  |
 | `fibers` | FromGeometryFibers \| AxisFibers \| NoFibers | `FromGeometryFibers(type='from_geometry')` |  |
 
+### FileGeometry (`file`)
+
+A cardiac-geometriesx geometry file, optionally built from a recipe.
+
+With a `recipe` the file is built (or rebuilt, when the recipe or a file it reads changed)
+by `pulse geometry` and `pulse run`, and `pulse run --no-prepare` refuses a stale one. The
+file's own length unit is the truth: `unit` need not be given, and a `unit` that differs
+from the file's is warned about and ignored.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `unit` | str (optional) | – | Length unit of the mesh coordinates. Unset: the file's own, which is used in any case (a different value here only gives a warning) |
+| `scale` | float | `1.0` | Multiply the mesh coordinates by this factor when loading |
+| `quadrature_degree` | int | `4` | Quadrature degree of the forms |
+| `type` | 'file' | `'file'` |  |
+| `path` | path | **required** | The geometry file (.h5), relative to the config's folder |
+| `recipe` | path (optional) | – | A cardiac-geometriesx recipe (TOML), relative to the config's folder. The file at `path` is built from it by `pulse geometry` when missing or out of date |
+| `fibers` | FromGeometryFibers \| AxisFibers \| NoFibers | `FromGeometryFibers(type='from_geometry')` |  |
+
 ### BoxGeometry (`box`)
 
 Builtin box; facets tagged X0, X1, Y0, Y1, Z0, Z1 (values 1..6).
@@ -35,6 +54,28 @@ Builtin box; facets tagged X0, X1, Y0, Y1, Z0, Z1 (values 1..6).
 | `nz` | int | `3` |  |
 | `cell_type` | 'tetrahedron' \| 'hexahedron' | `'tetrahedron'` |  |
 | `fibers` | FromGeometryFibers \| AxisFibers \| NoFibers | `AxisFibers(type='axis', direction='x')` |  |
+
+### SlabGeometry (`slab`)
+
+cardiac_geometries.mesh.slab; beat's 20 x 7 x 3 mm slab, written in metres.
+
+Unlike the other generated types, ``unit`` is passed to the generator, so the file records it.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `unit` | str | `'m'` | Length unit of the mesh coordinates (after `scale`); passed to the problem as mesh_unit |
+| `scale` | float | `1.0` | Multiply the mesh coordinates by this factor when loading |
+| `folder` | path | `'geometry'` | type=folder: folder to read. Generated types: cache root, each mesh is cached in its own <hash>/ subfolder |
+| `quadrature_degree` | int | `4` | Quadrature degree of the forms |
+| `fiber_angle_endo` | float | `60.0` |  |
+| `fiber_angle_epi` | float | `-60.0` |  |
+| `fiber_space` | str | `'P_1'` |  |
+| `fibers` | FromGeometryFibers \| AxisFibers \| NoFibers | `FromGeometryFibers(type='from_geometry')` |  |
+| `type` | 'slab' | `'slab'` |  |
+| `lx` | float | `0.02` |  |
+| `ly` | float | `0.007` |  |
+| `lz` | float | `0.003` |  |
+| `dx` | float | `0.001` |  |
 
 ### LVEllipsoidGeometry (`lv_ellipsoid`)
 
@@ -151,7 +192,7 @@ No fibre field (isotropic materials only); "isotropic" (beat's name) is an alias
 
 Per-ventricle LDRB fibre angles in degrees (ldrb.dolfinx_ldrb's keywords).
 
-    The defaults are those of demo/time_dependent/complete_cycle.py (after Doste et al. 2019).
+The defaults are those of demo/time_dependent/complete_cycle.py (after Doste et al. 2019).
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -226,11 +267,14 @@ Per-ventricle LDRB fibre angles in degrees (ldrb.dolfinx_ldrb's keywords).
 
 ### MaterialRegion
 
-Per-cell-marker overrides: ``marker`` plus any parameter of the enclosing material.
+Per-cell-marker overrides: ``marker`` or ``markers``, plus either any parameter of the
+enclosing material or ``scale``.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `marker` | str | **required** | Cell marker name, or an integer cell tag value (e.g. AHA) |
+| `marker` | str (optional) | – | Cell marker name, or an integer cell tag value (e.g. AHA) |
+| `markers` | list[str] (optional) | – | Several cell markers sharing these values (instead of marker) |
+| `scale` | float (optional) | – | Multiplies every pressure-like parameter of the material on these cells; it scales the material's base value, not a value set by another region |
 
 ## `[active]`
 

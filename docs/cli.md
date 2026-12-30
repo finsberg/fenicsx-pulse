@@ -170,7 +170,7 @@ the order they're resolved.
 
 ```toml
 [geometry]
-type = "lv_ellipsoid"   # folder | box | lv_ellipsoid | biv_ellipsoid | cylinder | ukb
+type = "lv_ellipsoid"   # folder | file | box | slab | lv_ellipsoid | biv_ellipsoid | cylinder | ukb
 unit = "mm"              # length unit of the mesh coordinates
 quadrature_degree = 4
 fiber_space = "P_2"
@@ -181,6 +181,50 @@ type = "from_geometry"   # from_geometry | axis | none
 The `biv_ellipsoid` and `ukb` geometries both call the endocardia `LV` and `RV`: pulse renames
 the `LV_ENDO` and `RV_ENDO` of `ukb-atlas` 1.5 and later when it loads a `ukb` mesh, so the same
 markers work for both, and for UKB meshes cached with an older `ukb-atlas`.
+
+#### `type = "file"`
+
+A geometry file written by cardiac-geometriesx, optionally built from a recipe:
+
+```toml
+[geometry]
+type = "file"
+path = "geometry/heart.h5"
+recipe = "geometry/heart.toml"   # optional
+```
+
+Both paths are resolved against the folder of the config file. The file's own length unit is
+used: `unit` can be left out, and a `unit` that differs from the file's gives a `UserWarning` and
+is ignored (the file's unit is also the problem's `mesh_unit`). `scale` is refused. A coupled
+`[circulation]` needs the file's unit to be metres.
+
+With a `recipe`, `pulse geometry` and `pulse run` build the file when it is missing or out of
+date with the recipe and the files the recipe reads. `pulse run --no-prepare` builds nothing and
+refuses such a file with an error naming the file, the recipe and `pulse geometry`.
+`pulse post` and `pulse validate-config` never build. The physics hash holds the resolved recipe
+and its inputs, or, without a recipe, the sha256 of the file.
+
+Results, checkpoints and the prestress cache hold their values in the order of the file's cells,
+and rebuilding a file can change that order even from the same recipe (on another number of ranks,
+or with another gmsh). So `restart.json` and `run.json` also record which mesh the file held, and
+the unit the config gave if the file records none. `--restart` and `pulse post` refuse another
+mesh or unit, and `[prestress]` computes the unloaded configuration again. Keep the built file
+with the results.
+
+The recipe may be edited while a run is going: the run keeps the one it started with. Jobs that
+run at the same time with different recipes need a `path` each; a job whose file is replaced by
+another recipe's while it reads it stops with an error.
+
+A file with the endocardia `LV_ENDO` and `RV_ENDO`, as a UKB mesh built from a recipe has, gets
+the names `LV` and `RV` here too.
+
+#### `type = "slab"`
+
+cardiac-geometriesx's slab, in SI by default: `unit = "m"`, `lx = 0.02`, `ly = 0.007`,
+`lz = 0.003` and `dx = 0.001`, which is beat's 20 x 7 x 3 mm slab in metres. `unit` is passed to
+the generator and is part of the cache key. The facets are `X0`, `X1`, `Y0`, `Y1`, `Z0` and `Z1`
+(1 to 6). There is no `ENDO` marker. The file holds no cell tags, so `[[material.region]]` cannot
+be used with a slab, although `Myocardium` (7) is listed among its markers.
 
 ### `[material]`
 
@@ -197,6 +241,19 @@ preset = "transversely_isotropic"
 marker = "10"
 a = "22.8 kPa"
 ```
+
+A region may name several cell markers with `markers` (exactly one of `marker` and `markers`
+is given), and may give `scale` instead of values:
+
+```toml
+[[material.region]]
+markers = ["7", "8", "9", "10"]
+scale = 3.0
+```
+
+`scale` multiplies the material's base value of every pressure-like parameter on those cells. It
+is not combined with explicit values, and it scales the base value, not a value that another
+region set.
 
 ### `[active]`
 
@@ -332,7 +389,7 @@ reads every mesh group of `results.h5` (which can happen later, on any number of
 the run itself used) and writes into `post/`. The config given to `pulse post` must describe the
 same physics as the run that wrote `results.h5` — the same check as for `--restart` (below),
 against the hash in `restart.json`, or, if the run stopped before writing its first checkpoint,
-against `config.resolved.toml`. Only `[output]`, `[postprocess]`, `[solver]` and the run length may
+in `run.json` (runs of pulse 0.14 and older: against `config.resolved.toml`). Only `[output]`, `[postprocess]`, `[solver]` and the run length may
 differ; anything else (e.g. an edited `geometry.nx`) is refused with a `ConfigError` naming
 `config.resolved.toml` to compare with, rather than crashing or silently producing wrong results.
 
@@ -652,6 +709,46 @@ sim = build_simulation(conf, coupling=my_coupling, hooks=[my_crossbridge_hook])
 - A prestress applied by `apply_prestress` deforms the geometry in place, so an injected
   `geometry=` must not be reused across builds.
 
+### Building the mechanics alone
+
+`build_mechanics(conf, comm, *, geometry=, active_model=, monitor=, coupling=, fresh=, prepare=)`
+builds the geometry, material, boundary conditions, loads and problem, and returns a
+`MechanicsParts` (`geo`, `model`, `bcs`, `loads`, `coupling`, `problem`, `dt_constant`,
+`monitor`, `prestress`, `inflation`, `physics_hash`). It writes nothing into the output folder and makes no
+simulation object, so a caller with its own time loop can use it:
+
+```python
+from pulse.cli import build_mechanics
+from pulse.cli.overrides import load_config
+
+conf = load_config("config.toml")
+parts = build_mechanics(conf, fresh=True)
+parts.coupling.initialize(conf.time.start_s())
+parts.problem.solve()
+```
+
+Pass `fresh=True` for a new run. With `[prestress] inflate_steps > 0` the returned problem is then
+re-inflated to the imaged state; without it the problem is left in the unloaded state, for you to
+read a stored state into, and `parts.inflation` is `None`.
+
+`build_simulation` is `build_mechanics` followed by `MechanicsSimulation`. `prepare=False` is the
+`--no-prepare` of `pulse run`.
+
+### Plotting your own columns
+
+`pulse.cli.postprocess.plot_columns(columns, post, load_names=())` draws `loads.png`,
+`cavities.png`, `pv_loop_<marker>.png` and `circulation.png`, as far as the columns allow, into
+the folder `post`, and returns the paths it wrote. `columns` maps names to arrays: `t` in
+seconds and the others with pulse's SI names, as in `loads.csv`. `read_loads(folder)` reads a
+run's `loads.csv` into that form.
+
+```python
+from pathlib import Path
+from pulse.cli.postprocess import plot_columns
+
+plot_columns({"t": t, "volume_LV": v, "pressure_LV": p}, Path("post"))
+```
+
 ## Using pulse from Python
 
 `pulse run`/`pulse post` are thin wrappers around a step API any Python script (or a coupled
@@ -688,6 +785,9 @@ Every physical quantity in the config is a pint string, `"<value> <unit>"` (e.g.
 field. Internally, time is always SI seconds and every load/pressure is SI pascal; `loads.csv`
 and `config.resolved.toml` are written in those units too (`geometry.unit`/`scale` only affect the
 mesh coordinates, via `mesh_unit`, not the quantities above).
+
+`pulse.units.ureg` is pint's application registry (`pint.get_application_registry()`), so
+pulse's quantities and beat's share one registry and can be mixed in one expression.
 
 (templates)=
 ## Templates

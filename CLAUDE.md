@@ -117,6 +117,14 @@ StaticProblem / DynamicProblem(model, geometry, bcs, parameters)
   (`MechanicsSimulation` step API: `step` with adaptive halving, `save`, `checkpoint`,
   `restore`; `run()` loops over it), `postprocess.py`, `templates/` (one config per demo,
   shipped as package data; `pulse init --template`). Needs the `cli` extra.
+  `build_mechanics` (exported from `pulse.cli`) builds geometry, model, BCs, loads and problem into
+  a `MechanicsParts` and writes nothing; `build_simulation` is it plus `MechanicsSimulation`.
+  `[geometry] type = "file"` reads a cardiac-geometriesx file (optionally built from its recipe,
+  `run --no-prepare` refuses a stale one) and takes the file's unit. The recipe does not fix the order of the
+  file's cells (it depends on the number of ranks and on gmsh), so anything stored in that order
+  must be tied to `CLIGeometry.file_id`, not only to `physics_hash`: the prestress cache key, and
+  `runner.check_geometry_file` for restart and post. `pulse.units.ureg` is pint's
+  application registry, shared with beat.
   `overrides.py`, `log.py`, `_on_rank0`, the output-folder handling, the geometry cache and the
   io4dolfinx mesh-group helpers (`mesh_name`/`mesh_names`/`result_steps`/`merge_meshes`: each
   build of the mesh writes its own group, merged when a run finishes) are

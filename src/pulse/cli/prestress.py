@@ -32,8 +32,9 @@ from ..circulation import mL
 from ..units import mesh_factor
 from .bcs import _dirichlet, build_bcs
 from .config import Config, ConfigError, DirichletConfig
-from .geometry import CLIGeometry
+from .geometry import CLIGeometry, mesh_unit
 from .model import build_compressibility, build_material
+from .overrides import _file_geometry_physics, drop_unset_region_keys
 
 logger = logging.getLogger(__name__)
 
@@ -59,16 +60,21 @@ def prestress_targets(conf: Config) -> dict[str, float]:
     return {t.marker: float(t.pressure.to("Pa").magnitude) for t in conf.prestress.target}
 
 
-def prestress_hash(conf: Config) -> str:
+def prestress_hash(conf: Config, file_id: str | None = None) -> str:
     """Hash of everything that changes the unloaded configuration."""
     assert conf.prestress is not None
     geometry = conf.geometry.model_dump(mode="json")
     if geometry.get("type") != "folder":
         geometry.pop("folder", None)
+    if conf.geometry.type == "file":  # the file's content or resolved recipe, not its path
+        geometry = _file_geometry_physics(conf.geometry, geometry)
+    dumped = conf.model_dump(mode="json", include={"material", "compressibility", "bcs"})
+    drop_unset_region_keys(dumped["material"])
     data = {
         "geometry": geometry,
-        **conf.model_dump(mode="json", include={"material", "compressibility", "bcs"}),
+        **dumped,
         "targets": prestress_targets(conf),
+        **({} if file_id is None else {"file_id": file_id}),
         "ramp_steps": conf.prestress.ramp_steps,
         "spaces": [conf.problem.u_space, conf.problem.p_space],
         # The fibres are the imaged mesh's, pulled back (pulse > 0.13); before, the unloaded
@@ -80,7 +86,7 @@ def prestress_hash(conf: Config) -> str:
 
 def cavity_volume(conf: Config, geo: CLIGeometry, marker: str, u: Any = None) -> float:
     """Volume (m^3) of the cavity bounded by ``marker``."""
-    return geo.geometry.volume(marker, u=u) * mesh_factor(conf.geometry.unit) ** 3
+    return geo.geometry.volume(marker, u=u) * mesh_factor(mesh_unit(conf, geo)) ** 3
 
 
 def _displacement_space(conf: Config, geo: CLIGeometry) -> Any:
@@ -117,7 +123,7 @@ def _unload(conf: Config, geo: CLIGeometry, targets: dict[str, float]) -> dolfin
         parameters={
             "u_space": conf.problem.u_space,
             "p_space": conf.problem.p_space,
-            "mesh_unit": conf.geometry.unit,
+            "mesh_unit": mesh_unit(conf, geo),
             "petsc_options": {**defaults["petsc_options"], **conf.solver.petsc_options},
         },
         targets=[
@@ -213,7 +219,7 @@ def build_prestress(
                 f"{type(f).__name__}",
             )
     targets = prestress_targets(conf)
-    h = prestress_hash(conf)
+    h = prestress_hash(conf, geo.file_id)
     folder = conf.prestress.cache_folder / h[:16]
     imaged = {marker: cavity_volume(conf, geo, marker) for marker in targets}
     u_pre = dolfinx.fem.Function(_displacement_space(conf, geo), name="u_pre")
@@ -338,7 +344,7 @@ def _ramp_to_imaged(
         geometry=geo.geometry,
         bcs=bcs,
         cavities=[pulse.problem.Cavity(marker=m, volume=v) for m, v in volumes.items()],
-        parameters=problem_parameters(conf),
+        parameters=problem_parameters(conf, geo),
         monitor=monitor if monitor is not None else pulse.telemetry.NullMonitor(),
     )
     state: InflationState | None = None
